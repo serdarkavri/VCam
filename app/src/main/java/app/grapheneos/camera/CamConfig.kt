@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.view.MotionEvent
 import android.view.SurfaceView
@@ -112,6 +113,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val ENABLE_EIS = "enable_eis"
             const val ULTRA_HDR = "ultra_hdr"
             const val HDR_VIDEO = "hdr_video"
+            const val FPS_60 = "fps_60"
             const val SCAN = "scan"
             const val SCAN_ALL_CODES = "scan_all_codes"
             const val SAVE_IMAGE_AS_PREVIEW = "save_image_as_preview"
@@ -167,6 +169,8 @@ class CamConfig(private val mActivity: MainActivity) {
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
+
+            const val FPS_60 = false
 
             const val SCAN_ALL_CODES = false
 
@@ -265,6 +269,7 @@ class CamConfig(private val mActivity: MainActivity) {
         val captureMode: Int,
         val selectHighestResolution: Boolean,
         val hdr: Boolean,
+        val fps60: Boolean,
     )
 
     var camera: Camera? = null
@@ -592,6 +597,32 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.hdrVideoToggle.isChecked = value
         }
+
+    var fps60: Boolean
+        get() {
+            return mActivity.settingsDialog.fps60Toggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.FPS_60, value)
+            editor.apply()
+
+            mActivity.settingsDialog.fps60Toggle.isChecked = value
+        }
+
+    // Whether the camera the next bind will use reports a frame rate range that reaches 60 fps.
+    fun isFps60Supported(): Boolean {
+        val cameraInfo = try {
+            cameraProvider?.getCameraInfo(
+                CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            )
+        } catch (exception: IllegalArgumentException) {
+            Log.w(TAG, "Unable to resolve camera info for the 60 fps check", exception)
+            null
+        } ?: return false
+
+        return cameraInfo.supportedFrameRateRanges.any { it.upper >= 60 }
+    }
 
     // Whether the camera the next bind will use can record 10-bit HLG video.
     fun isHdrVideoSupported(): Boolean {
@@ -1011,6 +1042,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.FPS_60)) {
+            editor.putBoolean(
+                SettingValues.Key.FPS_60,
+                SettingValues.Default.FPS_60
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.ASPECT_RATIO)) {
             editor.putInt(
                 SettingValues.Key.ASPECT_RATIO,
@@ -1081,6 +1119,11 @@ class CamConfig(private val mActivity: MainActivity) {
         hdrVideo = commonPref.getBoolean(
             SettingValues.Key.HDR_VIDEO,
             SettingValues.Default.HDR_VIDEO
+        )
+
+        fps60 = commonPref.getBoolean(
+            SettingValues.Key.FPS_60,
+            SettingValues.Default.FPS_60
         )
 
         allowedFormats.clear()
@@ -1533,7 +1576,13 @@ class CamConfig(private val mActivity: MainActivity) {
                 GroupableFeature.HDR_HLG10 !in selected
         val message = droppedQuality?.let {
             mActivity.getString(R.string.quality_unsupported, it)
-        } ?: if (hdrDropped) mActivity.getString(R.string.hdr_video_unavailable) else null
+        } ?: if (hdrDropped) {
+            mActivity.getString(R.string.hdr_video_unavailable)
+        } else if (GroupableFeature.FPS_60 in requested && GroupableFeature.FPS_60 !in selected) {
+            mActivity.getString(R.string.fps_60_unavailable)
+        } else {
+            null
+        }
 
         if (message == null) {
             lastReportedDivergence.remove(boundLensFacing)
@@ -1757,6 +1806,10 @@ class CamConfig(private val mActivity: MainActivity) {
         // one the plain dynamic range setters apply, which are legal exactly because no group is
         // in use.
         val useHdr = isVideoMode && hdrVideo && isHdrVideoSupported()
+
+        // 60 fps follows the same split: a feature inside a group, the plain target frame rate
+        // setter (legal only when no group is in use) outside one.
+        val useFps60 = isVideoMode && fps60 && isFps60Supported()
         val videoQualityFeature: GroupableFeature? = when {
             usesFeatureGroup -> videoQualityAsGroupableFeature()
             else -> null
@@ -1824,6 +1877,10 @@ class CamConfig(private val mActivity: MainActivity) {
 
                 if (useHdr && !usesFeatureGroup) {
                     videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
+                }
+
+                if (useFps60 && !usesFeatureGroup) {
+                    videoCaptureBuilder.setTargetFrameRate(Range(60, 60))
                 }
 
                 // On cameras where the feature group is not used (see canApplyVideoStabilization)
@@ -1938,6 +1995,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
         if (usesFeatureGroup) {
             videoQualityFeature?.let { preferredFeatures.add(it) }
+            if (useFps60) preferredFeatures.add(GroupableFeature.FPS_60)
             if (useHdr) preferredFeatures.add(GroupableFeature.HDR_HLG10)
             preferredFeatures.add(GroupableFeature.PREVIEW_STABILIZATION)
             preferredFeatures.add(GroupableFeatures.VIDEO_STABILIZATION)
@@ -1958,7 +2016,7 @@ class CamConfig(private val mActivity: MainActivity) {
         if (isVideoMode && snapshotUseCase != null) {
             val probeKey = SnapshotProbeKey(
                 lensFacing, videoQuality, usesFeatureGroup, captureMode, selectHighestResolution,
-                useHdr
+                useHdr, useFps60
             )
 
             if (!snapshotDropReason.containsKey(probeKey)) {
@@ -1991,6 +2049,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 // notice is genuinely true then.
                 val requiredFeatures = listOfNotNull(
                     videoQualityFeature,
+                    GroupableFeature.FPS_60.takeIf { usesFeatureGroup && useFps60 },
                     GroupableFeature.HDR_HLG10.takeIf { usesFeatureGroup && useHdr },
                 ).toSet()
 

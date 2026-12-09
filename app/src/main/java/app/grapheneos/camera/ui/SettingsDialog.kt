@@ -76,6 +76,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var enableEISToggle: MaterialSwitch
     var ultraHdrToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
+    var fps60Toggle: MaterialSwitch
 
     var selfIlluminationToggle: MaterialSwitch
 
@@ -87,6 +88,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var enableEISSetting: View
     private var ultraHdrSetting: View
     private var hdrVideoSetting: View
+    private var fps60Setting: View
     private var selfIlluminationSetting: View
     private var videoQualitySetting: View
     private var timerSetting: View
@@ -331,6 +333,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         enableEISSetting = binding.enableEisSetting
         ultraHdrSetting = binding.ultraHdrSetting
         hdrVideoSetting = binding.hdrVideoSetting
+        fps60Setting = binding.fps60Setting
         selfIlluminationSetting = binding.selfIlluminationSetting
         videoQualitySetting = binding.videoQualitySetting
         timerSetting = binding.timerSetting
@@ -408,6 +411,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.hdrVideoSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             hdrVideoToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        fps60Toggle = binding.fps60Switch
+        fps60Toggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.fps60 = isChecked
+            camConfig.startCamera(true)
+        }
+        binding.fps60SwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            fps60Toggle.dispatchTouchEvent(event)
             true
         }
 
@@ -533,6 +547,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         hdrVideoSetting.visibility =
             if (camConfig.isVideoMode && camConfig.isHdrVideoSupported()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+
+        fps60Setting.visibility =
+            if (camConfig.isVideoMode && camConfig.isFps60Supported()) {
                 View.VISIBLE
             } else {
                 View.GONE

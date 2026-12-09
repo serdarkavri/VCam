@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.3.0
+
+- 60 fps video on the rear and front camera (roadmap Phase 2). New "60 fps" switch in the quick settings panel, video mode only, off by default; shown when the camera reports a frame rate range reaching 60. With EIS available it is requested as `GroupableFeature.FPS_60` in the feature group (priority: quality, 60 fps, HDR, stabilization); otherwise through `VideoCapture.Builder.setTargetFrameRate(60..60)`. If CameraX has to drop it, a notice says so.
+
 ## v1.2.1
 
 - HDR video is now recorded as limited-range HLG, like the Samsung camera does. CameraX asked the encoder for full-range HLG, which players showed washed out. The encoder data space is changed through CameraX's internal encoder factory (reflection plus an R8 keep rule); if that ever fails the recording stays full-range HDR.
