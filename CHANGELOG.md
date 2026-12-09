@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.3.3
+
+- 60 fps camera choice falls back to the main physical lens (`56`, rear) or the wide front sensor (`3`) when the ProVisual ids (`20`, `90`) are not usable. The 60 fps message now lists every camera id CameraX can use, which shows at a glance whether the Samsung ids are visible without root.
+
 ## v1.3.2
 
 - 60 fps video: with the switch on, the Samsung ProVisual cameras (id `20` rear, `90` front) are selected when CameraX lists them; otherwise the default camera is kept. HDR video is turned off while 60 fps is on, because the Samsung HAL refuses 4K at 60 together with 10-bit HDR.

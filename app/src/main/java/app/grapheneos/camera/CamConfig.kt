@@ -1627,18 +1627,26 @@ class CamConfig(private val mActivity: MainActivity) {
     // hands to apps that are allowed to see it. It is used only when CameraX lists it, so on a
     // device where it is hidden nothing changes. Photos and plain video keep the default camera.
     private var samsungVideoCameraId: String? = null
+    private var visibleCameraIds = ""
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun CameraSelector.Builder.preferSamsungVideoCamera(): CameraSelector.Builder {
         samsungVideoCameraId = null
         if (!isVideoMode || !fps60 || vendorFpsFailed) return this
 
-        val wanted = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "90" else "20"
+        // The ProVisual logical camera first, then the main physical lens (rear) or the wide front
+        // sensor (front), in that order of preference.
+        val candidates = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
+            listOf("90", "3")
+        } else {
+            listOf("20", "56")
+        }
         val visible = cameraProvider?.availableCameraInfos
             ?.map { Camera2CameraInfo.from(it).cameraId } ?: return this
+        visibleCameraIds = visible.joinToString(",")
         Log.i(TAG, "Cameras CameraX can use: $visible")
-        if (wanted !in visible) return this
 
+        val wanted = candidates.firstOrNull { it in visible } ?: return this
         samsungVideoCameraId = wanted
         return addCameraFilter(Camera2Interop.getCameraFilterFromCameraId(wanted))
     }
@@ -1653,6 +1661,7 @@ class CamConfig(private val mActivity: MainActivity) {
             samsungVideoCameraId ?: "default",
             tagCount,
             if (useHdr) mActivity.getString(R.string.fps_60_hdr_off) else "",
+            visibleCameraIds,
         )
         if (report == lastFps60Report) return
         lastFps60Report = report
