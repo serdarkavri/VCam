@@ -55,6 +55,7 @@
     <string name="ultra_hdr">Ultra HDR</string>
     <string name="hdr_video">HDR video</string>
     <string name="fps_60">60 fps</string>
+    <string name="fps_60_vendor_failed">The Samsung 60 fps mode failed on this camera. Using the standard frame rate.</string>
     <string name="fps_60_unavailable">60 fps isn\'t available with the current settings. Recording at the default frame rate.</string>
     <string name="hdr_video_unavailable">HDR video isn\'t available with the current settings. Recording in SDR.</string>
     <string name="video_quality">Video Quality</string>

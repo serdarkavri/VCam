@@ -53,6 +53,7 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.internal.muxer.MediaMuxerImpl
 import app.grapheneos.camera.capturer.useLimitedRangeHlg
+import app.grapheneos.camera.util.applySamsungFps60
 import androidx.core.content.ContextCompat
 import androidx.core.view.children
 import androidx.lifecycle.LiveData
@@ -1578,7 +1579,9 @@ class CamConfig(private val mActivity: MainActivity) {
             mActivity.getString(R.string.quality_unsupported, it)
         } ?: if (hdrDropped) {
             mActivity.getString(R.string.hdr_video_unavailable)
-        } else if (GroupableFeature.FPS_60 in requested && GroupableFeature.FPS_60 !in selected) {
+        } else if (GroupableFeature.FPS_60 in requested && GroupableFeature.FPS_60 !in selected &&
+            !vendorFpsActive
+        ) {
             mActivity.getString(R.string.fps_60_unavailable)
         } else {
             null
@@ -1619,8 +1622,22 @@ class CamConfig(private val mActivity: MainActivity) {
         return cameraProvider?.hasCamera(tCameraSelector) ?: false
     }
 
+    // True while the current bind carries the Samsung 60 fps vendor tags; set once they have made
+    // a session fail, so they stay off until the process restarts.
+    private var vendorFpsActive = false
+    private var vendorFpsFailed = false
+
     private fun onCameraStateChanged(state: CameraState) {
         when {
+            vendorFpsActive && (state.error?.code == CameraState.ERROR_STREAM_CONFIG ||
+                    state.error?.code == CameraState.ERROR_OTHER_RECOVERABLE_ERROR) -> {
+                Log.w(TAG, "Session failed with the Samsung 60 fps tags, retrying without them")
+                vendorFpsActive = false
+                vendorFpsFailed = true
+                mActivity.showMessage(mActivity.getString(R.string.fps_60_vendor_failed))
+                mActivity.runOnUiThread { startCamera(true) }
+            }
+
             state.type == CameraState.Type.OPEN -> boundCameraOpened = true
 
             // Closed on purpose
@@ -1881,6 +1898,22 @@ class CamConfig(private val mActivity: MainActivity) {
 
                 if (useFps60 && !usesFeatureGroup) {
                     videoCaptureBuilder.setTargetFrameRate(Range(60, 60))
+                }
+
+                // The Samsung HAL does not offer 4K at 60 through the standard stream
+                // configuration map, which is all CameraX consults, so the vendor tags are added
+                // on top. If the camera then refuses the session, onCameraStateChanged() turns
+                // them off for the rest of the process and rebinds.
+                vendorFpsActive = false
+                if (useFps60 && !vendorFpsFailed) {
+                    val info = try {
+                        cameraProvider?.getCameraInfo(cameraSelector)
+                    } catch (exception: IllegalArgumentException) {
+                        null
+                    }
+                    if (info != null) {
+                        vendorFpsActive = applySamsungFps60(info, videoCaptureBuilder) > 0
+                    }
                 }
 
                 // On cameras where the feature group is not used (see canApplyVideoStabilization)
