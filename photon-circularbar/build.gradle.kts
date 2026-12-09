@@ -23,3 +23,8 @@ android {
         res.srcDir("../photon/circularbarlib/src/main/res")
     }
 }
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.material)
+}
