@@ -2,13 +2,9 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
-## v1.3.5
+## Rollback to v1.3.3
 
-- Fix: with 60 fps on, the front camera showed "Failed to open camera due to an OS or hardware issue" and stayed dead. When CameraX refuses the 60 fps session for a camera and quality, the pair is remembered, a notice says so, and the camera binds again at the normal frame rate.
-
-## v1.3.4
-
-- 60 fps video now binds the session the way the Samsung HAL records 4K at 60: only preview and video (no in-video snapshot stream), plain setters instead of the feature group, `setTargetFrameRate(60..60)` on both preview and video, plus the AE range and listed Samsung tags. EIS through the feature group and HDR are off at 60 fps. Bitrate is raised to 60 Mbps for 4K60 and 28 Mbps for lower qualities.
+The v1.3.4 (two-stream 60 fps session) and v1.3.5 (30 fps fallback) changes were reverted at the owner's request. The code is the v1.3.3 code again.
 
 ## v1.3.3
 

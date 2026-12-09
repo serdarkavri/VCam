@@ -1627,9 +1627,6 @@ class CamConfig(private val mActivity: MainActivity) {
     // hands to apps that are allowed to see it. It is used only when CameraX lists it, so on a
     // device where it is hidden nothing changes. Photos and plain video keep the default camera.
     private var samsungVideoCameraId: String? = null
-
-    // Lens and quality pairs whose 60 fps session CameraX refused to bind
-    private val fps60Rejected = HashSet<Pair<Int, Quality>>()
     private var visibleCameraIds = ""
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
@@ -1868,17 +1865,12 @@ class CamConfig(private val mActivity: MainActivity) {
         // supports no stabilization at all has nothing to negotiate: it takes the plain fallback
         // path directly, which produces the identical output without a needless feature-group
         // round.
-        // At 60 fps the session is kept to two streams, preview and video, with the plain setters
-        // and no feature group: that is the only shape the Samsung HAL records 4K at 60 in. The
-        // in-video snapshot stream and the stabilization the feature group negotiates both hold it
-        // at 30.
-        val useFps60 = isVideoMode && fps60 && (lensFacing to videoQuality) !in fps60Rejected &&
-                isFps60Supported()
-        val usesFeatureGroup = isVideoMode && enableEIS && !useFps60 && canApplyVideoStabilization()
+        val usesFeatureGroup = isVideoMode && enableEIS && canApplyVideoStabilization()
         // 10-bit HLG recording. Inside a feature group it is requested as a feature below; outside
         // one the plain dynamic range setters apply, which are legal exactly because no group is
         // in use.
         // The Samsung HAL refuses 4K at 60 fps together with 10-bit HDR, so 60 fps wins.
+        val useFps60 = isVideoMode && fps60 && isFps60Supported()
         val useHdr = isVideoMode && hdrVideo && !useFps60 && isHdrVideoSupported()
 
         // 60 fps follows the same split: a feature inside a group, the plain target frame rate
@@ -1947,17 +1939,6 @@ class CamConfig(private val mActivity: MainActivity) {
                     recorderBuilder.setQualitySelector(QualitySelector.from(videoQuality))
                 }
 
-                // The encoder profiles are sized for 30 fps; twice the frames need more bits.
-                if (useFps60) {
-                    recorderBuilder.setTargetVideoEncodingBitRate(
-                        if (videoQuality == Quality.UHD || videoQuality == Quality.HIGHEST) {
-                            60_000_000
-                        } else {
-                            28_000_000
-                        }
-                    )
-                }
-
                 val videoCaptureBuilder = VideoCapture.Builder(recorderBuilder.build())
 
                 if (useHdr && !usesFeatureGroup) {
@@ -1983,7 +1964,7 @@ class CamConfig(private val mActivity: MainActivity) {
                     }
                 }
 
-                if (useFps60) {
+                if (useFps60 && !usesFeatureGroup && !vendorFpsActive) {
                     videoCaptureBuilder.setTargetFrameRate(Range(60, 60))
                 }
 
@@ -2007,10 +1988,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 useCasesList.add(videoCapture!!)
             }
 
-            // No in-video snapshots at 60 fps, see useFps60
-            if (useFps60) imageCapture = null
-
-            if (!mActivity.requiresVideoModeOnly && !useFps60) {
+            if (!mActivity.requiresVideoModeOnly) {
                 imageCapture = builder.let {
                     it.setCaptureMode(captureMode)
 
@@ -2047,7 +2025,6 @@ class CamConfig(private val mActivity: MainActivity) {
         val previewBuilder = Preview.Builder()
             .also {
                 if (useHdr && !usesFeatureGroup) it.setDynamicRange(DynamicRange.HLG_10_BIT)
-                if (useFps60) it.setTargetFrameRate(Range(60, 60))
             }
             .setTargetRotation(
                 preview?.targetRotation
@@ -2218,16 +2195,6 @@ class CamConfig(private val mActivity: MainActivity) {
                 // stay visible.
                 if (exception is IllegalArgumentException) {
                     Log.e(TAG, "Failed to bind use cases", exception)
-                    if (useFps60) {
-                        // This camera cannot run the two-stream 60 fps session at this quality
-                        // (the front camera at 4K, for one). Remember that and bind again at the
-                        // normal frame rate instead of leaving the user without a camera.
-                        fps60Rejected.add(lensFacing to videoQuality)
-                        vendorFpsActive = false
-                        mActivity.showMessage(mActivity.getString(R.string.fps_60_rejected))
-                        startCamera(true)
-                        return
-                    }
                     mActivity.showMessage(mActivity.getString(R.string.bind_failure))
                     return
                 }
