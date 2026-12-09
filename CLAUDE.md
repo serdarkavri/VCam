@@ -14,7 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Vcam: fork of GrapheneOS Camera (CameraX), owner's repo `serdarkavri/VCam`. Target device: Samsung Galaxy S25 Ultra (Samsung HAL). Goal: better photo/video quality, Ultra HDR, HDR video, night mode, image processing. Single Gradle module `:app`, `applicationId` `com.vcam.app`, source `namespace` still `app.grapheneos.camera` (renaming the source package is a separate, large step). Kotlin + viewBinding, `minSdk` 29, `compileSdk`/`targetSdk` 37. The owner lifted GrapheneOS's privacy constraints: network permission, closed-source libraries and cloud processing are allowed when a feature needs them.
+Vcam: fork of GrapheneOS Camera (CameraX), owner's repo `serdarkavri/VCam`. Target device: Samsung Galaxy S25 Ultra (Samsung HAL). Goal: better photo/video quality, Ultra HDR, HDR video, night mode, image processing. The app is the `:app` module; `:photon-core` and `:photon-circularbar` build the `photon/` submodule (clone with `--recurse-submodules`). `applicationId` `com.vcam.app`, source `namespace` still `app.grapheneos.camera` (renaming the source package is a separate, large step). Kotlin + viewBinding, `minSdk` 29, `compileSdk`/`targetSdk` 37. The owner lifted GrapheneOS's privacy constraints: network permission, closed-source libraries and cloud processing are allowed when a feature needs them.
 
 ## Commands
 
