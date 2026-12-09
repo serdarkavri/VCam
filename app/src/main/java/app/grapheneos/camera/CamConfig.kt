@@ -1865,12 +1865,16 @@ class CamConfig(private val mActivity: MainActivity) {
         // supports no stabilization at all has nothing to negotiate: it takes the plain fallback
         // path directly, which produces the identical output without a needless feature-group
         // round.
-        val usesFeatureGroup = isVideoMode && enableEIS && canApplyVideoStabilization()
+        // At 60 fps the session is kept to two streams, preview and video, with the plain setters
+        // and no feature group: that is the only shape the Samsung HAL records 4K at 60 in. The
+        // in-video snapshot stream and the stabilization the feature group negotiates both hold it
+        // at 30.
+        val useFps60 = isVideoMode && fps60 && isFps60Supported()
+        val usesFeatureGroup = isVideoMode && enableEIS && !useFps60 && canApplyVideoStabilization()
         // 10-bit HLG recording. Inside a feature group it is requested as a feature below; outside
         // one the plain dynamic range setters apply, which are legal exactly because no group is
         // in use.
         // The Samsung HAL refuses 4K at 60 fps together with 10-bit HDR, so 60 fps wins.
-        val useFps60 = isVideoMode && fps60 && isFps60Supported()
         val useHdr = isVideoMode && hdrVideo && !useFps60 && isHdrVideoSupported()
 
         // 60 fps follows the same split: a feature inside a group, the plain target frame rate
@@ -1939,6 +1943,17 @@ class CamConfig(private val mActivity: MainActivity) {
                     recorderBuilder.setQualitySelector(QualitySelector.from(videoQuality))
                 }
 
+                // The encoder profiles are sized for 30 fps; twice the frames need more bits.
+                if (useFps60) {
+                    recorderBuilder.setTargetVideoEncodingBitRate(
+                        if (videoQuality == Quality.UHD || videoQuality == Quality.HIGHEST) {
+                            60_000_000
+                        } else {
+                            28_000_000
+                        }
+                    )
+                }
+
                 val videoCaptureBuilder = VideoCapture.Builder(recorderBuilder.build())
 
                 if (useHdr && !usesFeatureGroup) {
@@ -1964,7 +1979,7 @@ class CamConfig(private val mActivity: MainActivity) {
                     }
                 }
 
-                if (useFps60 && !usesFeatureGroup && !vendorFpsActive) {
+                if (useFps60) {
                     videoCaptureBuilder.setTargetFrameRate(Range(60, 60))
                 }
 
@@ -1988,7 +2003,10 @@ class CamConfig(private val mActivity: MainActivity) {
                 useCasesList.add(videoCapture!!)
             }
 
-            if (!mActivity.requiresVideoModeOnly) {
+            // No in-video snapshots at 60 fps, see useFps60
+            if (useFps60) imageCapture = null
+
+            if (!mActivity.requiresVideoModeOnly && !useFps60) {
                 imageCapture = builder.let {
                     it.setCaptureMode(captureMode)
 
@@ -2025,6 +2043,7 @@ class CamConfig(private val mActivity: MainActivity) {
         val previewBuilder = Preview.Builder()
             .also {
                 if (useHdr && !usesFeatureGroup) it.setDynamicRange(DynamicRange.HLG_10_BIT)
+                if (useFps60) it.setTargetFrameRate(Range(60, 60))
             }
             .setTargetRotation(
                 preview?.targetRotation
