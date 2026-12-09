@@ -1627,6 +1627,9 @@ class CamConfig(private val mActivity: MainActivity) {
     // hands to apps that are allowed to see it. It is used only when CameraX lists it, so on a
     // device where it is hidden nothing changes. Photos and plain video keep the default camera.
     private var samsungVideoCameraId: String? = null
+
+    // Lens and quality pairs whose 60 fps session CameraX refused to bind
+    private val fps60Rejected = HashSet<Pair<Int, Quality>>()
     private var visibleCameraIds = ""
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
@@ -1869,7 +1872,8 @@ class CamConfig(private val mActivity: MainActivity) {
         // and no feature group: that is the only shape the Samsung HAL records 4K at 60 in. The
         // in-video snapshot stream and the stabilization the feature group negotiates both hold it
         // at 30.
-        val useFps60 = isVideoMode && fps60 && isFps60Supported()
+        val useFps60 = isVideoMode && fps60 && (lensFacing to videoQuality) !in fps60Rejected &&
+                isFps60Supported()
         val usesFeatureGroup = isVideoMode && enableEIS && !useFps60 && canApplyVideoStabilization()
         // 10-bit HLG recording. Inside a feature group it is requested as a feature below; outside
         // one the plain dynamic range setters apply, which are legal exactly because no group is
@@ -2214,6 +2218,16 @@ class CamConfig(private val mActivity: MainActivity) {
                 // stay visible.
                 if (exception is IllegalArgumentException) {
                     Log.e(TAG, "Failed to bind use cases", exception)
+                    if (useFps60) {
+                        // This camera cannot run the two-stream 60 fps session at this quality
+                        // (the front camera at 4K, for one). Remember that and bind again at the
+                        // normal frame rate instead of leaving the user without a camera.
+                        fps60Rejected.add(lensFacing to videoQuality)
+                        vendorFpsActive = false
+                        mActivity.showMessage(mActivity.getString(R.string.fps_60_rejected))
+                        startCamera(true)
+                        return
+                    }
                     mActivity.showMessage(mActivity.getString(R.string.bind_failure))
                     return
                 }
