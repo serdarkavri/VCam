@@ -42,7 +42,6 @@ android {
     // declares the Photon app, so this library uses a minimal manifest instead.
     sourceSets["main"].apply {
         manifest.srcFile("src/main/AndroidManifest.xml")
-        java.srcDir("../photon/app/src/main/java")
         java.srcDir("../photon/app/src/full/java")
         res.srcDir("../photon/app/src/main/res")
         assets.srcDir("../photon/app/src/main/assets")
@@ -58,6 +57,51 @@ android {
 
     lint {
         abortOnError = false
+    }
+}
+
+// A library's R ids are not compile-time constants, so Photon's `switch` over R.id does
+// not compile here. Compile a copy of its Java sources that switches on each id's
+// position instead; the submodule itself stays identical to the fork.
+abstract class PatchPhotonSources : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val source: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun patch() {
+        val target = output.get().asFile
+        target.deleteRecursively()
+        source.get().asFile.copyRecursively(target)
+
+        val controller = target.resolve("com/particlesdevs/photoncamera/ui/camera/CameraUIController.java")
+        val text = controller.readText()
+        val header = "switch (view.getId()) {"
+        val label = Regex("""case (R\.id\.\w+):""")
+        val ids = label.findAll(text).map { it.groupValues[1] }.toList()
+        check(ids.isNotEmpty() && text.split(header).size == 2) {
+            "CameraUIController changed upstream; update PatchPhotonSources"
+        }
+        var position = 0
+        controller.writeText(
+            label.replace(text) { "case ${position++}:" }.replace(
+                header,
+                "switch (java.util.Arrays.asList(${ids.joinToString()}).indexOf(view.getId())) {",
+            )
+        )
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = "patch${variant.name.replaceFirstChar { it.uppercase() }}PhotonSources"
+        val patch = tasks.register<PatchPhotonSources>(name) {
+            source.set(layout.projectDirectory.dir("../photon/app/src/main/java"))
+        }
+        variant.sources.java?.addGeneratedSourceDirectory(patch, PatchPhotonSources::output)
     }
 }
 
