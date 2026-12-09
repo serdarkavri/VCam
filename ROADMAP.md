@@ -20,7 +20,8 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 ## Faz 2: HDR video
 - [x] 2.1 `VideoCapabilities.getSupportedDynamicRanges()` sorgusu
 - [x] 2.2 HLG10 (HDR10 varsa) + HEVC, kaliteler dinamik aralığa göre
-- [~] 2.3 Muxer/EIS/feature group etkileşimini S25 Ultra'da test et
+- [x] 2.3 Muxer/EIS/feature group etkileşimi: HDR ön+arka algılanıyor
+- [~] 2.5 60 fps (ön+arka, 4K dahil), v1.3.0 cihaz testi bekliyor
 - [ ] 2.4 Oynatıcıda HDR gösterim
 
 ## Faz 3: Gece modu
