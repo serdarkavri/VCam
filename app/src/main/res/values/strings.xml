@@ -52,6 +52,7 @@
     <string name="aspect_ratio">Aspect Ratio</string>
     <string name="include_audio">Include Audio</string>
     <string name="enable_eis">Enable EIS</string>
+    <string name="ultra_hdr">Ultra HDR</string>
     <string name="video_quality">Video Quality</string>
     <string name="optimize_for">Optimize for</string>
     <string name="quality">Quality</string>

@@ -2,6 +2,11 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.1.0
+
+- Ultra HDR photos (roadmap Phase 1). New "Ultra HDR" switch in the quick settings panel, photo mode only, off by default. The switch is shown only when the camera reports `OUTPUT_FORMAT_JPEG_ULTRA_HDR`; if it never appears, the S25 Ultra's HAL does not expose Ultra HDR to third-party apps.
+- Ultra HDR captures are saved as the camera produced them. If rewriting the EXIF would drop the gain map, the original bytes are kept. A capture that needs a crop is saved uncropped. "Remove EXIF after capture" keeps plain JPEG.
+
 ## v1.0.0
 
 First Vcam release, based on GrapheneOS Camera 95.

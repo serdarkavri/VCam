@@ -42,6 +42,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 // see com.android.externalstorage.ExternalStorageProvider and
 // com.android.internal.content.FileSystemProvider
+// android.graphics.ImageFormat.JPEG_R (API 34): an Ultra HDR JPEG, SDR image plus gain map.
+private const val IMAGE_FORMAT_JPEG_R = 0x1005
+
 const val SAF_URI_HOST_EXTERNAL_STORAGE = "com.android.externalstorage.documents"
 
 const val DEFAULT_MEDIA_STORE_CAPTURE_PATH = "DCIM/Camera"
@@ -99,10 +102,19 @@ class ImageSaver(
     @Throws(ImageUtil.CodecFailedException::class)
     private fun extractJpegBytes(image: ImageProxy) {
         try {
-            cropRect = if (ImageUtil.shouldCropImage(image)) image.cropRect else null
             val imageFormat = image.format
+            isUltraHdr = imageFormat == IMAGE_FORMAT_JPEG_R
+            cropRect = if (ImageUtil.shouldCropImage(image)) image.cropRect else null
+            if (isUltraHdr && cropRect != null) {
+                // Cropping re-encodes the primary image alone and would throw the gain map away
+                Log.w(TAG, "Ultra HDR capture needs a crop, saving it uncropped")
+                cropRect = null
+            }
 
-            origJpegBytes = if (imageFormat == ImageFormat.JPEG) {
+            origJpegBytes = if (isUltraHdr) {
+                val buffer = image.planes[0].buffer
+                ByteArray(buffer.remaining()).also { buffer.get(it) }
+            } else if (imageFormat == ImageFormat.JPEG) {
                 withoutTrailingPadding(ImageUtil.jpegImageToJpegByteArray(image))
             } else if (imageFormat == ImageFormat.YUV_420_888) {
                 ImageUtil.yuvImageToJpegByteArray(image, cropRect, jpegQuality, 0)
@@ -154,6 +166,7 @@ class ImageSaver(
     }
 
     private var cropRect: Rect? = null
+    private var isUltraHdr = false
     private var origJpegBytes: ByteArray? = null
     private lateinit var processedJpegBytes: ByteArray
     private var shouldUseExifOrientation = false
@@ -176,7 +189,11 @@ class ImageSaver(
             }
         }
 
-        processedJpegBytes = processExif(uncroppedJpegBytes)
+        processedJpegBytes = if (isUltraHdr) {
+            processUltraHdrExif(uncroppedJpegBytes)
+        } else {
+            processExif(uncroppedJpegBytes)
+        }
 
         val startOfWriting = timestamp()
 
@@ -227,6 +244,40 @@ class ImageSaver(
         val capturedItem = CapturedItem(ITEM_TYPE_IMAGE, dateString(), uri)
         mainThreadExecutor.execute { imageCapturer.onImageSaverSuccess(capturedItem) }
         return capturedItem
+    }
+
+    // Rewriting the EXIF of an Ultra HDR JPEG can drop the gain map's XMP or MPF segments, which
+    // would silently turn the capture into a plain SDR photo. Keep the camera's own bytes when
+    // that happens: a photo with a wrong orientation tag is better than a photo without its HDR.
+    private fun processUltraHdrExif(original: ByteArray): ByteArray {
+        val processed = try {
+            processExif(original)
+        } catch (e: ImageSaverException) {
+            Log.w(TAG, "EXIF rewrite of an Ultra HDR capture failed, saving it unmodified", e)
+            return original
+        }
+        if (hasGainMapMarkers(original) && !hasGainMapMarkers(processed)) {
+            Log.w(TAG, "EXIF rewrite dropped the gain map, saving the Ultra HDR capture unmodified")
+            return original
+        }
+        return processed
+    }
+
+    // The XMP gain map metadata ("hdrgm") and the multi-picture header ("MPF") both sit in the
+    // segments before the primary image's pixel data.
+    private fun hasGainMapMarkers(jpeg: ByteArray): Boolean {
+        val head = jpeg.copyOf(minOf(jpeg.size, 128 * 1024))
+        return indexOf(head, "hdrgm".toByteArray()) >= 0 && indexOf(head, "MPF".toByteArray()) >= 0
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        outer@ for (i in 0..haystack.size - needle.size) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
     }
 
     // based on EXIF update sequence in androidx.camera.core.ImageSaver#saveImageToTempFile(),

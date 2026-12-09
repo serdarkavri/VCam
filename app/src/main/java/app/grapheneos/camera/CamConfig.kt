@@ -109,6 +109,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val ASPECT_RATIO = "aspect_ratio"
             const val INCLUDE_AUDIO = "include_audio"
             const val ENABLE_EIS = "enable_eis"
+            const val ULTRA_HDR = "ultra_hdr"
             const val SCAN = "scan"
             const val SCAN_ALL_CODES = "scan_all_codes"
             const val SAVE_IMAGE_AS_PREVIEW = "save_image_as_preview"
@@ -158,6 +159,9 @@ class CamConfig(private val mActivity: MainActivity) {
             const val INCLUDE_AUDIO = true
 
             const val ENABLE_EIS = true
+
+            // Off until the S25 Ultra save path is verified on a real device
+            const val ULTRA_HDR = false
 
             const val SCAN_ALL_CODES = false
 
@@ -559,6 +563,37 @@ class CamConfig(private val mActivity: MainActivity) {
             mActivity.settingsDialog.enableEISToggle.isChecked = value
         }
 
+    var ultraHdr: Boolean
+        get() {
+            return mActivity.settingsDialog.ultraHdrToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.ULTRA_HDR, value)
+            editor.apply()
+
+            mActivity.settingsDialog.ultraHdrToggle.isChecked = value
+        }
+
+    // Whether the camera the next bind will use can write Ultra HDR JPEGs. Photo output only: the
+    // video snapshot path and the vendor extensions keep plain JPEG.
+    fun isUltraHdrSupported(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        if (currentMode.extensionMode != ExtensionMode.NONE) return false
+
+        val cameraInfo = try {
+            cameraProvider?.getCameraInfo(
+                CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            )
+        } catch (exception: IllegalArgumentException) {
+            Log.w(TAG, "Unable to resolve camera info for the Ultra HDR check", exception)
+            null
+        } ?: return false
+
+        return ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in
+                ImageCapture.getImageCaptureCapabilities(cameraInfo).supportedOutputFormats
+    }
+
     var enableZsl: Boolean
         get() {
             return commonPref.getBoolean(
@@ -929,6 +964,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.ULTRA_HDR)) {
+            editor.putBoolean(
+                SettingValues.Key.ULTRA_HDR,
+                SettingValues.Default.ULTRA_HDR
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.ASPECT_RATIO)) {
             editor.putInt(
                 SettingValues.Key.ASPECT_RATIO,
@@ -989,6 +1031,11 @@ class CamConfig(private val mActivity: MainActivity) {
         enableEIS = commonPref.getBoolean(
             SettingValues.Key.ENABLE_EIS,
             SettingValues.Default.ENABLE_EIS
+        )
+
+        ultraHdr = commonPref.getBoolean(
+            SettingValues.Key.ULTRA_HDR,
+            SettingValues.Default.ULTRA_HDR
         )
 
         allowedFormats.clear()
@@ -1764,6 +1811,14 @@ class CamConfig(private val mActivity: MainActivity) {
                     it.setFlashMode(flashMode)
 
                     it.setJpegQuality(photoQuality)
+
+                    // The Ultra HDR file is saved as the camera made it, which cannot honour
+                    // "remove EXIF after capture", so that setting keeps plain JPEG.
+                    if (!isVideoMode && ultraHdr && !removeExifAfterCapture &&
+                        isUltraHdrSupported()
+                    ) {
+                        it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+                    }
 
                     it.build()
                 }

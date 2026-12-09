@@ -14,5 +14,5 @@ Proje durumu ve kalıcı kararlar. Her mesajda otomatik okunur (`CLAUDE.md` içe
 - Her değişiklik `CHANGELOG.md`'ye yazılır, Release notları oradan gelir.
 
 ## Durum
-- Aşama: Faz 0.5 (ilk sürüm v1.0.0 yayını, bkz. `ROADMAP.md`). Kimlik, imza, CI hazır.
+- Aşama: Faz 0 bitti (v1.0.0, S25 Ultra'da açıldı). Bulgu: S25 Ultra'da Gece/HDR/Portre extension modları yok (sadece Foto/Video). Foto↔Video geçişinde rebind yüzünden vizör donup bulanıklaşıyor (bulanıklık upstream'in son-kare yer tutucusu); video modunda ayarlar hafif takılıyor. Faz 1: v1.1.0 Ultra HDR anahtarı eklendi (varsayılan kapalı, cihazda doğrulanmadı). Anahtar görünmezse Samsung HAL JPEG_R sunmuyor demek. Sonra: 1.3 doğrulama, 1.4 HDR gösterim, 0.6 rebind.
 - Git: hata verirse `-c safe.directory=/storage/emulated/0/Download/Vcam` kullan.

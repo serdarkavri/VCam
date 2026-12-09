@@ -7,12 +7,14 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 0.2 Kimlik: `applicationId` `com.vcam.app`, uygulama adı "Vcam", debug eki `.debug`
 - [x] 0.3 İmza: kendi keystore'u, GitHub Secrets, `keystore.properties` CI'da üretilir
 - [x] 0.4 CI: derleme + imzalı release APK, tag ile GitHub Releases, notlar `CHANGELOG.md`'den
-- [ ] 0.5 İlk sürüm `v1.0.0` yayını, S25 Ultra'ya kurulum testi
+- [x] 0.5 İlk sürüm `v1.0.0` yayını, S25 Ultra'ya kurulum testi
+
+- [ ] 0.6 Foto↔Video geçişinde rebind'i kaldır (üç use case birlikte bağlı, `isSessionConfigSupported` ile doğrula, olmazsa eski yola düş). Neden: S25 Ultra'da geçişte vizör donup bulanıklaşıyor.
 
 ## Faz 1: Ultra HDR fotoğraf
-- [ ] 1.1 Desteği sorgula: `ImageCaptureCapabilities` çıktı biçimleri, API 34+
-- [ ] 1.2 `ImageCapture.setOutputFormat(JPEG_ULTRA_HDR)` + ayar anahtarı
-- [ ] 1.3 `ImageSaver` kırpma/EXIF silme yolunu gain map için uyarla
+- [x] 1.1 Desteği sorgula: `ImageCaptureCapabilities` çıktı biçimleri, API 34+
+- [x] 1.2 `ImageCapture.setOutputFormat(JPEG_ULTRA_HDR)` + ayar anahtarı
+- [~] 1.3 `ImageSaver` kırpma/EXIF silme yolunu gain map için uyarla
 - [ ] 1.4 Galeri/önizlemede HDR gösterim (`COLOR_MODE_HDR`)
 
 ## Faz 2: HDR video
@@ -22,7 +24,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [ ] 2.4 Oynatıcıda HDR gösterim
 
 ## Faz 3: Gece modu
-- [ ] 3.1 Samsung HAL'da CameraX Extensions NIGHT/HDR var mı, ölç
+- [x] 3.1 S25 Ultra'da CameraX Extensions (Gece/HDR/Portre/Otomatik) yok: sekmeler görünmüyor. Gece modunu kendimiz yazacağız.
 - [ ] 3.2 Çoklu kare yakalama + hizalama + birleştirme (NDK, C++/NEON)
 - [ ] 3.3 Ton eşleme, gürültü azaltma
 - [ ] 3.4 Uzun pozlama için Camera2 interop (süre/ISO)

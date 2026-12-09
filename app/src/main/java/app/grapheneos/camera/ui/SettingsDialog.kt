@@ -74,6 +74,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
     var includeAudioToggle: MaterialSwitch
     var enableEISToggle: MaterialSwitch
+    var ultraHdrToggle: MaterialSwitch
 
     var selfIlluminationToggle: MaterialSwitch
 
@@ -83,6 +84,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
     private var includeAudioSetting: View
     private var enableEISSetting: View
+    private var ultraHdrSetting: View
     private var selfIlluminationSetting: View
     private var videoQualitySetting: View
     private var timerSetting: View
@@ -325,6 +327,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         includeAudioSetting = binding.includeAudioSetting
         enableEISSetting = binding.enableEisSetting
+        ultraHdrSetting = binding.ultraHdrSetting
         selfIlluminationSetting = binding.selfIlluminationSetting
         videoQualitySetting = binding.videoQualitySetting
         timerSetting = binding.timerSetting
@@ -380,6 +383,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.enableEisSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             enableEISToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        ultraHdrToggle = binding.ultraHdrSwitch
+        ultraHdrToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.ultraHdr = isChecked
+            camConfig.startCamera(true)
+        }
+        binding.ultraHdrSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            ultraHdrToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -507,6 +521,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             enableEISSetting.visibility = View.GONE
             videoQualitySetting.visibility = View.GONE
         }
+
+        ultraHdrSetting.visibility =
+            if (!camConfig.isVideoMode && camConfig.isUltraHdrSupported()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         selfIlluminationSetting.visibility =
             if (camConfig.lensFacing == CameraSelector.LENS_FACING_FRONT) {
