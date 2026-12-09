@@ -2,11 +2,15 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
-## Unreleased
+## v1.4.0
 
+PhotonCamera engine is now inside the app. It does not process photos yet: this release only checks that it starts on the device.
+
+- New button at the bottom of More settings: "Photon engine test". It loads the native libraries, compiles the Vulkan pipelines and shows the result. Not shown in lock screen sessions.
+- New entry point `com.vcam.photon.PhotonEngine` (`init`, `awaitReady`, `selfTest`, `process`). `process` merges a RAW burst with Photon's HDRX pipeline; nothing calls it yet.
+- The APK grows from about 3 MB to about 73 MB (Photon models, shaders and native code). The engine runs only on arm64.
 - License changed to GPL-3.0-or-later (`LICENSE`, `NOTICE.md`); the GrapheneOS Camera MIT text moved to `third_party/GrapheneOS-Camera.LICENSE`.
-- PhotonCamera added as the git submodule `photon/` (fork `serdarkavri/PhotonCamera`, branch `dev`).
-- New library modules `:photon-core` and `:photon-circularbar` build the PhotonCamera Java and native sources in CI (arm64-v8a only). The app does not use them yet, so the APK is unchanged.
+- PhotonCamera added as the git submodule `photon/` (fork `serdarkavri/PhotonCamera`, branch `dev`), built by the modules `:photon-core` and `:photon-circularbar`.
 
 ## Rollback to v1.3.3
 

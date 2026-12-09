@@ -43,7 +43,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 ## Faz 6: PhotonCamera motoru (karar: Vcam taban, Photon `photon/` alt modülü, GPLv3)
 - [x] 6.0 Lisans GPLv3'e çevrildi (`LICENSE`, `NOTICE.md`), `photon/` git submodule (fork `serdarkavri/PhotonCamera`, dal `dev`)
 - [x] 6.1 Derleme kanıtı: `:photon-core` + `:photon-circularbar` kütüphane modülleri CI'da derleniyor (Java + NDK 27, yalnızca arm64-v8a, release AAR ~45 MB). Uygulama henüz bağlı değil
-- [ ] 6.2 Motoru Vcam'den çağır: Photon'un RAW birleştirme boru hattı (`HdrxProcessor`, `NativePost`) tek bir giriş noktasıyla
+- [~] 6.2 `com.vcam.photon.PhotonEngine` giriş noktası (init/selfTest/process), `:app` bağlandı, v1.4.0. Cihazda "Photon engine test" sonucu bekliyor; `process` henüz çağrılmıyor (6.3)
 - [ ] 6.3 CameraX RAW seri çekim + metadata köprüsü, Vcam'de "Gece" sekmesi
 - [ ] 6.4 Photon özellikleri tek tek: RAW/DNG, manuel/pro mod, galeri, cihaz profilleri
 - Güncelleme: `gh repo sync serdarkavri/PhotonCamera -b dev` sonra `git submodule update --remote photon`
