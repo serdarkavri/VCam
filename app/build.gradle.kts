@@ -45,11 +45,11 @@ android {
     namespace = "app.grapheneos.camera"
 
     defaultConfig {
-        applicationId = "app.grapheneos.camera"
+        applicationId = "com.vcam.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 95
-        versionName = versionCode.toString()
+        versionCode = 96
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -62,12 +62,12 @@ android {
             if (useKeystoreProperties) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            resValue("string", "app_name", "Camera")
+            resValue("string", "app_name", "Vcam")
         }
 
         getByName("debug") {
-            applicationIdSuffix = ".dev"
-            resValue("string", "app_name", "Camera d")
+            applicationIdSuffix = ".debug"
+            resValue("string", "app_name", "Vcam d")
             // isDebuggable = false
         }
 

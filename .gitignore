@@ -92,3 +92,7 @@ lint/tmp/
 lint/reports/
 
 *.salive
+# Vcam signing material
+*.p12
+*.jks
+keystore.properties

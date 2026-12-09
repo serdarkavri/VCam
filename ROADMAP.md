@@ -1,0 +1,38 @@
+# Vcam yol haritası
+
+Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden sonrakine geçme.
+
+## Faz 0: Temel
+- [x] 0.1 Proje dosyaları: `CLAUDE.md`, `AGENTS.md`, `MEMORY.md`, `ROADMAP.md`, `CHANGELOG.md`
+- [x] 0.2 Kimlik: `applicationId` `com.vcam.app`, uygulama adı "Vcam", debug eki `.debug`
+- [x] 0.3 İmza: kendi keystore'u, GitHub Secrets, `keystore.properties` CI'da üretilir
+- [x] 0.4 CI: derleme + imzalı release APK, tag ile GitHub Releases, notlar `CHANGELOG.md`'den
+- [ ] 0.5 İlk sürüm `v1.0.0` yayını, S25 Ultra'ya kurulum testi
+
+## Faz 1: Ultra HDR fotoğraf
+- [ ] 1.1 Desteği sorgula: `ImageCaptureCapabilities` çıktı biçimleri, API 34+
+- [ ] 1.2 `ImageCapture.setOutputFormat(JPEG_ULTRA_HDR)` + ayar anahtarı
+- [ ] 1.3 `ImageSaver` kırpma/EXIF silme yolunu gain map için uyarla
+- [ ] 1.4 Galeri/önizlemede HDR gösterim (`COLOR_MODE_HDR`)
+
+## Faz 2: HDR video
+- [ ] 2.1 `VideoCapabilities.getSupportedDynamicRanges()` sorgusu
+- [ ] 2.2 HLG10 (HDR10 varsa) + HEVC, kaliteler dinamik aralığa göre
+- [ ] 2.3 Muxer/EIS/feature group etkileşimini S25 Ultra'da test et
+- [ ] 2.4 Oynatıcıda HDR gösterim
+
+## Faz 3: Gece modu
+- [ ] 3.1 Samsung HAL'da CameraX Extensions NIGHT/HDR var mı, ölç
+- [ ] 3.2 Çoklu kare yakalama + hizalama + birleştirme (NDK, C++/NEON)
+- [ ] 3.3 Ton eşleme, gürültü azaltma
+- [ ] 3.4 Uzun pozlama için Camera2 interop (süre/ISO)
+
+## Faz 4: Görüntü işleme
+- [ ] 4.1 RAW/DNG çekim
+- [ ] 4.2 Keskinleştirme, ton eğrisi, renk boru hattı
+- [ ] 4.3 Varsayılanları gözden geçir (`selectHighestResolution`, `photoQuality`)
+
+## Faz 5: Temizlik
+- [ ] 5.1 JVM unit testleri (saf mantık)
+- [ ] 5.2 `CamConfig`/`MainActivity` parçalama
+- [ ] 5.3 Kaynak paketi `app.grapheneos.camera` → `com.vcam.app` (isteğe bağlı)
