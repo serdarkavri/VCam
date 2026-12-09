@@ -77,10 +77,18 @@ class ImageSaver(
     val contentResolver = appContext.contentResolver
     val mainThreadExecutor = appContext.mainExecutor
 
-    private var isCancelled = false
+    var isCancelled = false
+        private set
 
     fun cancelCaptureRequest() {
         isCancelled = true
+    }
+
+    // For a JPEG the app rendered itself (night mode). Its pixels are already upright.
+    fun saveRenderedJpeg(jpeg: ByteArray) {
+        origJpegBytes = jpeg
+        shouldUseExifOrientation = true
+        imageWriterExecutor.execute(this::saveImage)
     }
 
     override fun onCaptureSuccess(image: ImageProxy) {

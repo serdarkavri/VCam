@@ -156,6 +156,8 @@ abstract class PatchPhotonSources : DefaultTask() {
         PreferenceKeys.setDefaults(this);
         mSettings.loadCache();
         mSupportedDevice.loadCheck();
+        // Vcam adds no watermark to photos.
+        mSettingsManager.set(SettingsManager.SCOPE_GLOBAL, PreferenceKeys.Key.KEY_SHOW_WATERMARK, false);
     }
 
 """
