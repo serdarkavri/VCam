@@ -27,6 +27,8 @@ import app.grapheneos.camera.databinding.MoreSettingsBinding
 import app.grapheneos.camera.util.storageLocationToUiString
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import com.vcam.photon.PhotonEngine
+import kotlin.concurrent.thread
 
 open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
     private lateinit var camConfig: CamConfig
@@ -86,6 +88,10 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         setContentView(binding.root)
 
         val showStorageSettings = this !is MoreSettingsSecure
+
+        // The engine writes its own preferences, which a lock screen session must not do.
+        binding.photonSelfTest.visibility = if (showStorageSettings) View.VISIBLE else View.GONE
+        binding.photonSelfTest.setOnClickListener { runPhotonSelfTest() }
 
         val sIAPToggle = binding.saveImageAsPreviewToggle
 
@@ -335,6 +341,30 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
             dumpData()
             true
         } else false
+    }
+
+    private fun runPhotonSelfTest() {
+        val button = binding.photonSelfTest
+        button.isEnabled = false
+        button.setText(R.string.photon_self_test_running)
+
+        val started = runCatching { PhotonEngine.init(this) }
+
+        thread {
+            val report = started.mapCatching { PhotonEngine.selfTest() }
+                .getOrElse { it.stackTraceToString().take(1500) }
+
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                button.isEnabled = true
+                button.setText(R.string.photon_self_test)
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.photon_self_test)
+                    .setMessage(report)
+                    .setPositiveButton(R.string.ok, null)
+                    .show()
+            }
+        }
     }
 
     fun showMessage(msg: String) {

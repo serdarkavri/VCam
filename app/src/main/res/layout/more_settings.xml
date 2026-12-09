@@ -673,6 +673,15 @@
 
             </LinearLayout>
 
+            <Button
+                android:id="@+id/photon_self_test"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="16dp"
+                android:text="@string/photon_self_test" />
+
         </LinearLayout>
 
     </androidx.core.widget.NestedScrollView>

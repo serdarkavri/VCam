@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     alias(libs.plugins.android.library)
 }
@@ -11,6 +13,7 @@ android {
 
     defaultConfig {
         minSdk = 29
+        consumerProguardFiles("consumer-rules.pro")
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -77,8 +80,12 @@ abstract class PatchPhotonSources : DefaultTask() {
         target.deleteRecursively()
         source.get().asFile.copyRecursively(target)
 
-        val controller = target.resolve("com/particlesdevs/photoncamera/ui/camera/CameraUIController.java")
-        val text = controller.readText()
+        switchOnIdPosition(target.resolve("com/particlesdevs/photoncamera/ui/camera/CameraUIController.java"))
+        addLibraryStart(target.resolve("com/particlesdevs/photoncamera/app/PhotonCamera.java"))
+    }
+
+    private fun switchOnIdPosition(file: File) {
+        val text = file.readText()
         val header = "switch (view.getId()) {"
         val label = Regex("""case (R\.id\.\w+):""")
         val ids = label.findAll(text).map { it.groupValues[1] }.toList()
@@ -86,12 +93,72 @@ abstract class PatchPhotonSources : DefaultTask() {
             "CameraUIController changed upstream; update PatchPhotonSources"
         }
         var position = 0
-        controller.writeText(
+        file.writeText(
             label.replace(text) { "case ${position++}:" }.replace(
                 header,
                 "switch (java.util.Arrays.asList(${ids.joinToString()}).indexOf(view.getId())) {",
             )
         )
+    }
+
+    // Photon sets itself up as the Application. Vcam has its own, so add a way to start the
+    // parts the processing pipeline reads, without Photon's UI, crash handler or launcher icons.
+    private fun addLibraryStart(file: File) {
+        val text = file.readText()
+        val marker = "    private void initModules() {"
+        val required = listOf(
+            marker, "prepareVulkanPipelines(", "vulkanPipelinesReady", "mSupportedDevice = new SupportedDevice(",
+            "mSettings = new Settings();", "mPreviewParameters", "mAssetLoader",
+        )
+        check(required.all { it in text }) { "PhotonCamera changed upstream; update PatchPhotonSources" }
+        file.writeText(text.replace(marker, LIBRARY_START + marker))
+    }
+
+    private companion object {
+        const val LIBRARY_START = """
+    public static synchronized void attachAsLibrary(Context context) {
+        if (sPhotonCamera != null) return;
+        PhotonCamera engine = new PhotonCamera();
+        sPhotonCamera = engine;
+        try {
+            engine.startAsLibrary(context.getApplicationContext());
+        } catch (RuntimeException | Error e) {
+            sPhotonCamera = null;
+            throw e;
+        }
+    }
+
+    private void startAsLibrary(Context base) {
+        super.attachBaseContext(base);
+        SimpleStorageHelper.init(this);
+        executorService.execute(() -> {
+            boolean ready = false;
+            try {
+                System.loadLibrary("ncnnMl");
+                prepareVulkanPipelines(getCacheDir().getAbsolutePath());
+                ready = true;
+            } catch (RuntimeException | LinkageError e) {
+                android.util.Log.w("PhotonCamera", "Vulkan pipeline warm-up unavailable", e);
+            } finally {
+                vulkanPipelinesReady.complete(ready);
+            }
+        });
+        SensorManager sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        mGravity = new Gravity(sensorManager);
+        mGyro = new Gyro(sensorManager);
+        mSettingsManager = new SettingsManager(this);
+        mSupportedDevice = new SupportedDevice(mSettingsManager, this);
+        MigrationManager.migrate(mSettingsManager);
+        PreferenceKeys.initialise(mSettingsManager);
+        mSettings = new Settings();
+        mPreviewParameters = new PreviewParameters();
+        mAssetLoader = new AssetLoader(this);
+        PreferenceKeys.setDefaults(this);
+        mSettings.loadCache();
+        mSupportedDevice.loadCheck();
+    }
+
+"""
     }
 }
 

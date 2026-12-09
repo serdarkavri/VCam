@@ -1,0 +1,225 @@
+package com.vcam.photon;
+
+import android.content.Context;
+import android.graphics.ImageFormat;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.TotalCaptureResult;
+import android.util.Range;
+
+import androidx.annotation.MainThread;
+import androidx.annotation.WorkerThread;
+
+import com.particlesdevs.photoncamera.api.CameraMode;
+import com.particlesdevs.photoncamera.api.ParseExif;
+import com.particlesdevs.photoncamera.api.Settings;
+import com.particlesdevs.photoncamera.app.PhotonCamera;
+import com.particlesdevs.photoncamera.capture.CaptureController;
+import com.particlesdevs.photoncamera.processing.ImageFrame;
+import com.particlesdevs.photoncamera.processing.ProcessingEventsListener;
+import com.particlesdevs.photoncamera.processing.encoder.ImageFormatConfig;
+import com.particlesdevs.photoncamera.processing.parameters.IsoExpoSelector;
+import com.particlesdevs.photoncamera.processing.processor.HdrxProcessor;
+import com.particlesdevs.photoncamera.processing.processor.ProcessorBase;
+import com.particlesdevs.photoncamera.util.Allocator;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+
+/**
+ * The only entry point from Vcam into the PhotonCamera engine. Photon keeps its state in
+ * statics, so everything it needs is set here before each call.
+ */
+public final class PhotonEngine {
+
+    /** One RAW_SENSOR frame of a burst. */
+    public static final class Frame {
+        final ByteBuffer data;
+        final int rowStride;
+        final long timestampNs;
+        final long exposureTimeNs;
+        final int iso;
+
+        public Frame(ByteBuffer data, int rowStride, long timestampNs, long exposureTimeNs, int iso) {
+            this.data = data;
+            this.rowStride = rowStride;
+            this.timestampNs = timestampNs;
+            this.exposureTimeNs = exposureTimeNs;
+            this.iso = iso;
+        }
+    }
+
+    /** A RAW burst from one camera, with the metadata of one of its frames. */
+    public static final class Burst {
+        final String cameraId;
+        final CameraCharacteristics characteristics;
+        final TotalCaptureResult result;
+        final int width;
+        final int height;
+        final int rotationDegrees;
+        final List<Frame> frames;
+
+        public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
+                     int width, int height, int rotationDegrees, List<Frame> frames) {
+            this.cameraId = cameraId;
+            this.characteristics = characteristics;
+            this.result = result;
+            this.width = width;
+            this.height = height;
+            this.rotationDegrees = rotationDegrees;
+            this.frames = frames;
+        }
+    }
+
+    private static final Object PROCESSING_LOCK = new Object();
+
+    private PhotonEngine() {
+    }
+
+    /** Loads settings and device profiles and starts compiling the Vulkan pipelines. */
+    @MainThread
+    public static void init(Context context) {
+        PhotonCamera.attachAsLibrary(context);
+    }
+
+    /** Waits for the Vulkan pipelines. False means this device cannot run the engine. */
+    @WorkerThread
+    public static boolean awaitReady() {
+        return PhotonCamera.awaitVulkanPipelines();
+    }
+
+    /** Loads every native library and waits for Vulkan. Returns a short readable report. */
+    @WorkerThread
+    public static String selfTest() {
+        StringBuilder report = new StringBuilder();
+        for (String library : new String[]{"allocator", "dngCreator", "ncnnMl", "halidealign"}) {
+            try {
+                System.loadLibrary(library);
+                report.append(library).append(": OK\n");
+            } catch (UnsatisfiedLinkError e) {
+                report.append(library).append(": ").append(e.getMessage()).append('\n');
+            }
+        }
+        report.append("Vulkan pipelines: ").append(awaitReady() ? "OK" : "failed");
+        return report.toString();
+    }
+
+    /**
+     * Merges a RAW burst into one JPEG with Photon's HDRX pipeline.
+     *
+     * @param output target file without extension, in a directory the app can write
+     * @return the JPEG that was written
+     */
+    @WorkerThread
+    public static File process(Burst burst, File output) throws IOException {
+        if (burst.frames.isEmpty()) throw new IOException("Empty burst");
+        synchronized (PROCESSING_LOCK) {
+            CaptureController.mCameraCharacteristics = burst.characteristics;
+            CaptureController.mCaptureResult = burst.result;
+
+            Settings settings = PhotonCamera.getSettings();
+            settings.mCameraID = burst.cameraId;
+            settings.selectedMode = CameraMode.NIGHT;
+            settings.binning = false;
+            settings.frameCount = burst.frames.size();
+            Allocator.binning = false;
+
+            ArrayList<ImageFrame> frames = new ArrayList<>();
+            HashMap<Long, Double> exposures = new HashMap<>();
+            Outcome outcome = new Outcome();
+            try {
+                prepareFrames(burst, frames, exposures);
+
+                ParseExif.ExifData exif = new ParseExif.ExifData();
+                HdrxProcessor processor = new HdrxProcessor(outcome);
+                processor.configure(ImageFormatConfig.SAVE_JPEG, CameraMode.NIGHT);
+                processor.start(new File(output.getPath() + ".dng").toPath(), output.toPath(), exif,
+                        new ArrayList<>(), frames, exposures, CaptureController.RAW_FORMAT,
+                        burst.rotationDegrees, burst.characteristics, burst.result,
+                        burst.result.getRequest(), outcome);
+            } finally {
+                for (ImageFrame frame : frames) {
+                    if (frame.buffer != null) frame.close();
+                }
+            }
+            if (outcome.saved == null) {
+                throw new IOException(outcome.error != null ? outcome.error : "Nothing was saved");
+            }
+            return outcome.saved.toFile();
+        }
+    }
+
+    private static void prepareFrames(Burst burst, ArrayList<ImageFrame> frames,
+                                      HashMap<Long, Double> exposures) {
+        CameraCharacteristics characteristics = burst.characteristics;
+        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+        Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        Range<Integer> isos = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        Integer analog = characteristics.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
+
+        IsoExpoSelector.fullpairs.clear();
+        for (Frame source : burst.frames) {
+            ImageFrame frame = new ImageFrame(source.data, ImageFormat.RAW_SENSOR, burst.width,
+                    source.rowStride, 0, source.rowStride * burst.height, cfa != null ? cfa : -1, false);
+            frame.width = burst.width;
+            frame.height = burst.height;
+            frame.timestamp = source.timestampNs;
+            frames.add(frame);
+
+            exposures.put(source.timestampNs, (double) source.exposureTimeNs * source.iso);
+            IsoExpoSelector.fullpairs.add(new IsoExpoSelector.ExpoPair(
+                    source.exposureTimeNs,
+                    times != null ? times.getLower() : source.exposureTimeNs,
+                    times != null ? times.getUpper() : source.exposureTimeNs,
+                    source.iso,
+                    isos != null ? isos.getLower() : source.iso,
+                    isos != null ? isos.getUpper() : source.iso,
+                    analog != null ? analog : source.iso));
+        }
+    }
+
+    /** HDRX reports synchronously through callbacks; collect what it said. */
+    private static final class Outcome
+            implements ProcessingEventsListener, ProcessorBase.ProcessingCallback {
+        Path saved;
+        String error;
+
+        @Override
+        public void notifyImageSavedStatus(boolean ok, Path savedFilePath) {
+            if (ok) saved = savedFilePath;
+        }
+
+        @Override
+        public void onProcessingError(Object message) {
+            error = String.valueOf(message);
+        }
+
+        @Override
+        public void onProcessingStarted(String processName) {
+        }
+
+        @Override
+        public void onProcessingChanged(Object message) {
+        }
+
+        @Override
+        public void onProcessingFinished(Object message) {
+        }
+
+        @Override
+        public void onStarted() {
+        }
+
+        @Override
+        public void onFailed() {
+        }
+
+        @Override
+        public void onFinished() {
+        }
+    }
+}
