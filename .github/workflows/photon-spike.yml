@@ -18,12 +18,14 @@ jobs:
           distribution: 'temurin'
           java-version: 25
           cache: gradle
-      - name: Build photon-core
-        run: ./gradlew :photon-core:assembleDebug --no-daemon --stacktrace --dependency-verification=lenient
-      - name: Upload AAR
+      - name: Full build, recording dependency checksums
+        run: ./gradlew build --no-daemon --stacktrace --write-verification-metadata sha512
+      - name: Upload verification metadata and AAR
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: photon-core-aar
-          path: photon-core/build/outputs/aar/*.aar
+          name: spike-outputs
+          path: |
+            gradle/verification-metadata.xml
+            photon-core/build/outputs/aar/*.aar
           if-no-files-found: warn
