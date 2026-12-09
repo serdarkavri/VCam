@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.1.1
+
+- Fix: the Ultra HDR switch never appeared because its visibility was decided at startup, before the camera provider was ready. It is now checked each time the settings panel opens.
+
 ## v1.1.0
 
 - Ultra HDR photos (roadmap Phase 1). New "Ultra HDR" switch in the quick settings panel, photo mode only, off by default. The switch is shown only when the camera reports `OUTPUT_FORMAT_JPEG_ULTRA_HDR`; if it never appears, the S25 Ultra's HAL does not expose Ultra HDR to third-party apps.

@@ -507,6 +507,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         })
     }
 
+    // The camera provider is not ready yet when showOnlyRelevantSettings() first runs at startup,
+    // so this is also run every time the panel opens.
+    private fun updateUltraHdrVisibility() {
+        ultraHdrSetting.visibility =
+            if (!camConfig.isVideoMode && !camConfig.isQRMode && camConfig.isUltraHdrSupported()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+    }
+
     fun showOnlyRelevantSettings() {
         if (camConfig.isVideoMode) {
             includeAudioSetting.visibility = View.VISIBLE
@@ -522,12 +533,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             videoQualitySetting.visibility = View.GONE
         }
 
-        ultraHdrSetting.visibility =
-            if (!camConfig.isVideoMode && camConfig.isUltraHdrSupported()) {
-                View.VISIBLE
-            } else {
-                View.GONE
-            }
+        updateUltraHdrVisibility()
 
         selfIlluminationSetting.visibility =
             if (camConfig.lensFacing == CameraSelector.LENS_FACING_FRONT) {
@@ -869,6 +875,8 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     }
 
     override fun show() {
+
+        updateUltraHdrVisibility()
 
         this.resize()
 
