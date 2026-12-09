@@ -2,6 +2,12 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.2.0
+
+- HDR video (roadmap Phase 2). New "HDR video" switch in the quick settings panel, video mode only, off by default. Shown only when the camera reports `HLG_10_BIT`. Records 10-bit HLG; with EIS on it is requested as `GroupableFeature.HDR_HLG10` in the feature group, otherwise through the preview and video dynamic range setters.
+- If CameraX has to drop HDR to satisfy the other settings, a notice says the recording is SDR.
+- In-video snapshots are re-probed per HDR state.
+
 ## v1.1.2
 
 - Fix: Ultra HDR never took effect while "Remove EXIF after capture" was on, which is its default. Ultra HDR now works with it; EXIF is removed from the HDR file too. If that removal ever drops the gain map, the photo is saved as plain JPEG rather than keeping the EXIF.

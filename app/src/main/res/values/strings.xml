@@ -53,6 +53,8 @@
     <string name="include_audio">Include Audio</string>
     <string name="enable_eis">Enable EIS</string>
     <string name="ultra_hdr">Ultra HDR</string>
+    <string name="hdr_video">HDR video</string>
+    <string name="hdr_video_unavailable">HDR video isn\'t available with the current settings. Recording in SDR.</string>
     <string name="video_quality">Video Quality</string>
     <string name="optimize_for">Optimize for</string>
     <string name="quality">Quality</string>

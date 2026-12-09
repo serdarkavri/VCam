@@ -75,6 +75,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var includeAudioToggle: MaterialSwitch
     var enableEISToggle: MaterialSwitch
     var ultraHdrToggle: MaterialSwitch
+    var hdrVideoToggle: MaterialSwitch
 
     var selfIlluminationToggle: MaterialSwitch
 
@@ -85,6 +86,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var includeAudioSetting: View
     private var enableEISSetting: View
     private var ultraHdrSetting: View
+    private var hdrVideoSetting: View
     private var selfIlluminationSetting: View
     private var videoQualitySetting: View
     private var timerSetting: View
@@ -328,6 +330,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         includeAudioSetting = binding.includeAudioSetting
         enableEISSetting = binding.enableEisSetting
         ultraHdrSetting = binding.ultraHdrSetting
+        hdrVideoSetting = binding.hdrVideoSetting
         selfIlluminationSetting = binding.selfIlluminationSetting
         videoQualitySetting = binding.videoQualitySetting
         timerSetting = binding.timerSetting
@@ -394,6 +397,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.ultraHdrSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             ultraHdrToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        hdrVideoToggle = binding.hdrVideoSwitch
+        hdrVideoToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.hdrVideo = isChecked
+            camConfig.startCamera(true)
+        }
+        binding.hdrVideoSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            hdrVideoToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -512,6 +526,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private fun updateUltraHdrVisibility() {
         ultraHdrSetting.visibility =
             if (!camConfig.isVideoMode && !camConfig.isQRMode && camConfig.isUltraHdrSupported()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+
+        hdrVideoSetting.visibility =
+            if (camConfig.isVideoMode && camConfig.isHdrVideoSupported()) {
                 View.VISIBLE
             } else {
                 View.GONE

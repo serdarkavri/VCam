@@ -14,13 +14,13 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 ## Faz 1: Ultra HDR fotoğraf
 - [x] 1.1 Desteği sorgula: `ImageCaptureCapabilities` çıktı biçimleri, API 34+
 - [x] 1.2 `ImageCapture.setOutputFormat(JPEG_ULTRA_HDR)` + ayar anahtarı
-- [~] 1.3 `ImageSaver` kırpma/EXIF silme yolunu gain map için uyarla
+- [x] 1.3 `ImageSaver` kırpma/EXIF silme yolunu gain map için uyarla
 - [ ] 1.4 Galeri/önizlemede HDR gösterim (`COLOR_MODE_HDR`)
 
 ## Faz 2: HDR video
-- [ ] 2.1 `VideoCapabilities.getSupportedDynamicRanges()` sorgusu
-- [ ] 2.2 HLG10 (HDR10 varsa) + HEVC, kaliteler dinamik aralığa göre
-- [ ] 2.3 Muxer/EIS/feature group etkileşimini S25 Ultra'da test et
+- [x] 2.1 `VideoCapabilities.getSupportedDynamicRanges()` sorgusu
+- [x] 2.2 HLG10 (HDR10 varsa) + HEVC, kaliteler dinamik aralığa göre
+- [~] 2.3 Muxer/EIS/feature group etkileşimini S25 Ultra'da test et
 - [ ] 2.4 Oynatıcıda HDR gösterim
 
 ## Faz 3: Gece modu

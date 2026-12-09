@@ -19,5 +19,5 @@ Proje durumu ve kalıcı kararlar. Her mesajda otomatik okunur (`CLAUDE.md` içe
 - Yani Samsung HAL Ultra HDR, RAW ve HLG10 sunuyor; Faz 1, 2 ve 4.1 mümkün.
 
 ## Durum
-- Aşama: Faz 0 bitti (v1.0.0, S25 Ultra'da açıldı). Bulgu: S25 Ultra'da Gece/HDR/Portre extension modları yok (sadece Foto/Video). Foto↔Video geçişinde rebind yüzünden vizör donup bulanıklaşıyor (bulanıklık upstream'in son-kare yer tutucusu); video modunda ayarlar hafif takılıyor. Faz 1: v1.1.0 Ultra HDR anahtarı eklendi (varsayılan kapalı, cihazda doğrulanmadı). v1.1.0'da anahtar görünmedi (görünürlük hatası, v1.1.1'de düzeltildi; HAL aslında destekliyor). Sonra: 1.3 doğrulama, 1.4 HDR gösterim, 0.6 rebind.
+- Aşama: Faz 1 bitti (v1.1.2, Ultra HDR kullanıcıda çalışıyor). Faz 2: v1.2.0 HDR video anahtarı eklendi (varsayılan kapalı, cihazda doğrulanmadı). Sıradaki: 2.3 doğrulama (platform muxer + HLG10 dosyası HDR olarak işaretleniyor mu), 2.4 oynatıcı HDR, 1.4 galeri HDR, 0.6 rebind. Not: kamera ayarları değişince startCamera ana thread'i bloke ediyor (Samsung HAL).
 - Git: hata verirse `-c safe.directory=/storage/emulated/0/Download/Vcam` kullan.

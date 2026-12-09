@@ -110,6 +110,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val INCLUDE_AUDIO = "include_audio"
             const val ENABLE_EIS = "enable_eis"
             const val ULTRA_HDR = "ultra_hdr"
+            const val HDR_VIDEO = "hdr_video"
             const val SCAN = "scan"
             const val SCAN_ALL_CODES = "scan_all_codes"
             const val SAVE_IMAGE_AS_PREVIEW = "save_image_as_preview"
@@ -162,6 +163,9 @@ class CamConfig(private val mActivity: MainActivity) {
 
             // Off until the S25 Ultra save path is verified on a real device
             const val ULTRA_HDR = false
+
+            // Off until HLG10 recording is verified on a real device
+            const val HDR_VIDEO = false
 
             const val SCAN_ALL_CODES = false
 
@@ -259,6 +263,7 @@ class CamConfig(private val mActivity: MainActivity) {
         val usesFeatureGroup: Boolean,
         val captureMode: Int,
         val selectHighestResolution: Boolean,
+        val hdr: Boolean,
     )
 
     var camera: Camera? = null
@@ -574,6 +579,33 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.ultraHdrToggle.isChecked = value
         }
+
+    var hdrVideo: Boolean
+        get() {
+            return mActivity.settingsDialog.hdrVideoToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.HDR_VIDEO, value)
+            editor.apply()
+
+            mActivity.settingsDialog.hdrVideoToggle.isChecked = value
+        }
+
+    // Whether the camera the next bind will use can record 10-bit HLG video.
+    fun isHdrVideoSupported(): Boolean {
+        val cameraInfo = try {
+            cameraProvider?.getCameraInfo(
+                CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            )
+        } catch (exception: IllegalArgumentException) {
+            Log.w(TAG, "Unable to resolve camera info for the HDR video check", exception)
+            null
+        } ?: return false
+
+        return DynamicRange.HLG_10_BIT in
+                Recorder.getVideoCapabilities(cameraInfo).supportedDynamicRanges
+    }
 
     // Whether the camera the next bind will use can write Ultra HDR JPEGs. Photo output only: the
     // video snapshot path and the vendor extensions keep plain JPEG.
@@ -971,6 +1003,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.HDR_VIDEO)) {
+            editor.putBoolean(
+                SettingValues.Key.HDR_VIDEO,
+                SettingValues.Default.HDR_VIDEO
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.ASPECT_RATIO)) {
             editor.putInt(
                 SettingValues.Key.ASPECT_RATIO,
@@ -1036,6 +1075,11 @@ class CamConfig(private val mActivity: MainActivity) {
         ultraHdr = commonPref.getBoolean(
             SettingValues.Key.ULTRA_HDR,
             SettingValues.Default.ULTRA_HDR
+        )
+
+        hdrVideo = commonPref.getBoolean(
+            SettingValues.Key.HDR_VIDEO,
+            SettingValues.Default.HDR_VIDEO
         )
 
         allowedFormats.clear()
@@ -1484,9 +1528,11 @@ class CamConfig(private val mActivity: MainActivity) {
         // lead's no-EIS-messaging wish, a "stabilization unsupported" message would misattribute
         // the loss, because stabilization can be crowded out by the in-video snapshot stream
         // rather than by the quality.
+        val hdrDropped = GroupableFeature.HDR_HLG10 in requested &&
+                GroupableFeature.HDR_HLG10 !in selected
         val message = droppedQuality?.let {
             mActivity.getString(R.string.quality_unsupported, it)
-        }
+        } ?: if (hdrDropped) mActivity.getString(R.string.hdr_video_unavailable) else null
 
         if (message == null) {
             lastReportedDivergence.remove(boundLensFacing)
@@ -1706,6 +1752,10 @@ class CamConfig(private val mActivity: MainActivity) {
         // path directly, which produces the identical output without a needless feature-group
         // round.
         val usesFeatureGroup = isVideoMode && enableEIS && canApplyVideoStabilization()
+        // 10-bit HLG recording. Inside a feature group it is requested as a feature below; outside
+        // one the plain dynamic range setters apply, which are legal exactly because no group is
+        // in use.
+        val useHdr = isVideoMode && hdrVideo && isHdrVideoSupported()
         val videoQualityFeature: GroupableFeature? = when {
             usesFeatureGroup -> videoQualityAsGroupableFeature()
             else -> null
@@ -1769,6 +1819,10 @@ class CamConfig(private val mActivity: MainActivity) {
 
                 val videoCaptureBuilder = VideoCapture.Builder(recorderBuilder.build())
 
+                if (useHdr && !usesFeatureGroup) {
+                    videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
+                }
+
                 // On cameras where the feature group is not used (see canApplyVideoStabilization)
                 // EIS is deliberately left off. The pre-1.6 stabilization setters cannot be applied
                 // on top of the recorder's higher qualities -- UHD in particular is in none of the
@@ -1824,6 +1878,9 @@ class CamConfig(private val mActivity: MainActivity) {
         }
 
         val previewBuilder = Preview.Builder()
+            .also {
+                if (useHdr && !usesFeatureGroup) it.setDynamicRange(DynamicRange.HLG_10_BIT)
+            }
             .setTargetRotation(
                 preview?.targetRotation
                     ?: rotation
@@ -1878,6 +1935,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
         if (usesFeatureGroup) {
             videoQualityFeature?.let { preferredFeatures.add(it) }
+            if (useHdr) preferredFeatures.add(GroupableFeature.HDR_HLG10)
             preferredFeatures.add(GroupableFeature.PREVIEW_STABILIZATION)
             preferredFeatures.add(GroupableFeatures.VIDEO_STABILIZATION)
         }
@@ -1896,7 +1954,8 @@ class CamConfig(private val mActivity: MainActivity) {
         val snapshotUseCase = imageCapture
         if (isVideoMode && snapshotUseCase != null) {
             val probeKey = SnapshotProbeKey(
-                lensFacing, videoQuality, usesFeatureGroup, captureMode, selectHighestResolution
+                lensFacing, videoQuality, usesFeatureGroup, captureMode, selectHighestResolution,
+                useHdr
             )
 
             if (!snapshotDropReason.containsKey(probeKey)) {
@@ -1927,14 +1986,19 @@ class CamConfig(private val mActivity: MainActivity) {
                 // emptySet()) arm keeps the snapshots when the quality is unreachable even without
                 // them: dropping them would buy nothing, and the resolver's "unsupported quality"
                 // notice is genuinely true then.
+                val requiredFeatures = listOfNotNull(
+                    videoQualityFeature,
+                    GroupableFeature.HDR_HLG10.takeIf { usesFeatureGroup && useHdr },
+                ).toSet()
+
                 snapshotDropReason[probeKey] = when {
-                    videoQualityFeature == null -> when {
+                    requiredFeatures.isEmpty() -> when {
                         isSupported(useCasesList, emptySet()) -> null
                         else -> "Video, photo and preview can't be bound together on this camera"
                     }
 
-                    isSupported(useCasesList, setOf(videoQualityFeature)) -> null
-                    isSupported(useCasesList - snapshotUseCase, setOf(videoQualityFeature)) -> {
+                    isSupported(useCasesList, requiredFeatures) -> null
+                    isSupported(useCasesList - snapshotUseCase, requiredFeatures) -> {
                         "This camera can't record at the selected video quality with in-video " +
                                 "snapshots enabled"
                     }
