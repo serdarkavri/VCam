@@ -2,6 +2,11 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## Unreleased
+
+- License changed to GPL-3.0-or-later (`LICENSE`, `NOTICE.md`); the GrapheneOS Camera MIT text moved to `third_party/GrapheneOS-Camera.LICENSE`.
+- PhotonCamera added as the git submodule `photon/` (fork `serdarkavri/PhotonCamera`, branch `dev`), not built yet.
+
 ## Rollback to v1.3.3
 
 The v1.3.4 (two-stream 60 fps session) and v1.3.5 (30 fps fallback) changes were reverted at the owner's request. The code is the v1.3.3 code again.

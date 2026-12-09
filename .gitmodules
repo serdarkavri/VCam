@@ -1,0 +1,5 @@
+[submodule "photon"]
+	path = photon
+	url = https://github.com/serdarkavri/PhotonCamera
+	branch = dev
+	shallow = true
