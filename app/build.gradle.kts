@@ -73,6 +73,8 @@ android {
 
         create("play") {
             initWith(getByName("release"))
+            // Library modules only have debug and release.
+            matchingFallbacks += "release"
             applicationIdSuffix = ".play"
             if (useKeystoreProperties) {
                 signingConfig = signingConfigs.getByName("play")
