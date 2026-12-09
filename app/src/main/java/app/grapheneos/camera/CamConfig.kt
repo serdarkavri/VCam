@@ -1812,11 +1812,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
                     it.setJpegQuality(photoQuality)
 
-                    // The Ultra HDR file is saved as the camera made it, which cannot honour
-                    // "remove EXIF after capture", so that setting keeps plain JPEG.
-                    if (!isVideoMode && ultraHdr && !removeExifAfterCapture &&
-                        isUltraHdrSupported()
-                    ) {
+                    if (!isVideoMode && ultraHdr && isUltraHdrSupported()) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                     }
 

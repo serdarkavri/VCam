@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.1.2
+
+- Fix: Ultra HDR never took effect while "Remove EXIF after capture" was on, which is its default. Ultra HDR now works with it; EXIF is removed from the HDR file too. If that removal ever drops the gain map, the photo is saved as plain JPEG rather than keeping the EXIF.
+
 ## v1.1.1
 
 - Fix: the Ultra HDR switch never appeared because its visibility was decided at startup, before the camera provider was ready. It is now checked each time the settings panel opens.

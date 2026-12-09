@@ -253,12 +253,18 @@ class ImageSaver(
         val processed = try {
             processExif(original)
         } catch (e: ImageSaverException) {
+            if (removeExifAfterCapture) throw e
             Log.w(TAG, "EXIF rewrite of an Ultra HDR capture failed, saving it unmodified", e)
             return original
         }
         if (hasGainMapMarkers(original) && !hasGainMapMarkers(processed)) {
-            Log.w(TAG, "EXIF rewrite dropped the gain map, saving the Ultra HDR capture unmodified")
-            return original
+            if (removeExifAfterCapture) {
+                // The unmodified bytes would carry the EXIF the user asked to remove
+                Log.w(TAG, "EXIF removal dropped the gain map, the capture is saved without HDR")
+            } else {
+                Log.w(TAG, "EXIF rewrite dropped the gain map, saving the Ultra HDR capture unmodified")
+                return original
+            }
         }
         return processed
     }
