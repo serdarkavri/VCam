@@ -21,7 +21,9 @@ private val SAMSUNG_FPS_TAGS = listOf(
     VendorTag("samsung.android.control.recordingMinFps", 60),
     VendorTag("samsung.android.control.recordingHint", 1.toByte()),
     VendorTag("samsung.android.control.samsungCamera", 1.toByte()),
+    VendorTag("samsung.android.control.samsungSDK", 1.toByte()),
     VendorTag("samsung.android.uniplugin.fps", 60),
+    VendorTag("org.codeaurora.qcamera3.sessionParameters.enableMCTFwithReferenceFrame", 1.toByte()),
 )
 
 /**

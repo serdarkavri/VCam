@@ -2,6 +2,12 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.3.2
+
+- 60 fps video: with the switch on, the Samsung ProVisual cameras (id `20` rear, `90` front) are selected when CameraX lists them; otherwise the default camera is kept. HDR video is turned off while 60 fps is on, because the Samsung HAL refuses 4K at 60 together with 10-bit HDR.
+- The vendor path now carries the frame rate (AE range 60 plus the Samsung tags, including `samsungSDK` and `enableMCTFwithReferenceFrame`) and skips CameraX's own 60 fps request, which the standard stream map caps at 30.
+- A message after each 60 fps bind reports which camera id and how many Samsung tags were used.
+
 ## v1.3.1
 
 - 60 fps now also tries the Samsung vendor path: the AE target range plus the `samsung.android.control.recordingMaxFps`/`recordingMinFps`/`recordingHint`/`samsungCamera` and `samsung.android.uniplugin.fps` tags, through Camera2 interop, because the Samsung HAL lists 4K only at 30 fps in the standard stream map. Only tags the camera lists in `availableCaptureRequestKeys` are used. If the session then fails, they are turned off for the rest of the process and the camera rebinds.

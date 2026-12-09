@@ -24,6 +24,7 @@ import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
@@ -1622,6 +1623,42 @@ class CamConfig(private val mActivity: MainActivity) {
         return cameraProvider?.hasCamera(tCameraSelector) ?: false
     }
 
+    // The camera id the Samsung camera app records 60 fps video on: a logical camera the HAL only
+    // hands to apps that are allowed to see it. It is used only when CameraX lists it, so on a
+    // device where it is hidden nothing changes. Photos and plain video keep the default camera.
+    private var samsungVideoCameraId: String? = null
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun CameraSelector.Builder.preferSamsungVideoCamera(): CameraSelector.Builder {
+        samsungVideoCameraId = null
+        if (!isVideoMode || !fps60 || vendorFpsFailed) return this
+
+        val wanted = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "90" else "20"
+        val visible = cameraProvider?.availableCameraInfos
+            ?.map { Camera2CameraInfo.from(it).cameraId } ?: return this
+        Log.i(TAG, "Cameras CameraX can use: $visible")
+        if (wanted !in visible) return this
+
+        samsungVideoCameraId = wanted
+        return addCameraFilter(Camera2Interop.getCameraFilterFromCameraId(wanted))
+    }
+
+    private var lastFps60Report: String? = null
+
+    // Says what the 60 fps request resolved to, so a recording that still comes out at 30 fps can
+    // be traced to the camera id or the vendor tags without a debugger.
+    private fun reportFps60(tagCount: Int, useHdr: Boolean) {
+        val report = mActivity.getString(
+            R.string.fps_60_report,
+            samsungVideoCameraId ?: "default",
+            tagCount,
+            if (useHdr) mActivity.getString(R.string.fps_60_hdr_off) else "",
+        )
+        if (report == lastFps60Report) return
+        lastFps60Report = report
+        mActivity.showMessage(report)
+    }
+
     // True while the current bind carries the Samsung 60 fps vendor tags; set once they have made
     // a session fail, so they stay off until the process restarts.
     private var vendorFpsActive = false
@@ -1752,6 +1789,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
         cameraSelector = CameraSelector.Builder()
             .requireLensFacing(lensFacing)
+            .preferSamsungVideoCamera()
             .build()
 
         val builder = ImageCapture.Builder()
@@ -1822,11 +1860,13 @@ class CamConfig(private val mActivity: MainActivity) {
         // 10-bit HLG recording. Inside a feature group it is requested as a feature below; outside
         // one the plain dynamic range setters apply, which are legal exactly because no group is
         // in use.
-        val useHdr = isVideoMode && hdrVideo && isHdrVideoSupported()
+        // The Samsung HAL refuses 4K at 60 fps together with 10-bit HDR, so 60 fps wins.
+        val useFps60 = isVideoMode && fps60 && isFps60Supported()
+        val useHdr = isVideoMode && hdrVideo && !useFps60 && isHdrVideoSupported()
 
         // 60 fps follows the same split: a feature inside a group, the plain target frame rate
-        // setter (legal only when no group is in use) outside one.
-        val useFps60 = isVideoMode && fps60 && isFps60Supported()
+        // setter (legal only when no group is in use) outside one. When the Samsung vendor tags
+        // are in play they carry the frame rate instead, see below.
         val videoQualityFeature: GroupableFeature? = when {
             usesFeatureGroup -> videoQualityAsGroupableFeature()
             else -> null
@@ -1896,9 +1936,6 @@ class CamConfig(private val mActivity: MainActivity) {
                     videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
                 }
 
-                if (useFps60 && !usesFeatureGroup) {
-                    videoCaptureBuilder.setTargetFrameRate(Range(60, 60))
-                }
 
                 // The Samsung HAL does not offer 4K at 60 through the standard stream
                 // configuration map, which is all CameraX consults, so the vendor tags are added
@@ -1912,8 +1949,14 @@ class CamConfig(private val mActivity: MainActivity) {
                         null
                     }
                     if (info != null) {
-                        vendorFpsActive = applySamsungFps60(info, videoCaptureBuilder) > 0
+                        val tagCount = applySamsungFps60(info, videoCaptureBuilder)
+                        vendorFpsActive = tagCount > 0
+                        reportFps60(tagCount, useHdr = hdrVideo)
                     }
+                }
+
+                if (useFps60 && !usesFeatureGroup && !vendorFpsActive) {
+                    videoCaptureBuilder.setTargetFrameRate(Range(60, 60))
                 }
 
                 // On cameras where the feature group is not used (see canApplyVideoStabilization)
@@ -2028,7 +2071,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
         if (usesFeatureGroup) {
             videoQualityFeature?.let { preferredFeatures.add(it) }
-            if (useFps60) preferredFeatures.add(GroupableFeature.FPS_60)
+            if (useFps60 && !vendorFpsActive) preferredFeatures.add(GroupableFeature.FPS_60)
             if (useHdr) preferredFeatures.add(GroupableFeature.HDR_HLG10)
             preferredFeatures.add(GroupableFeature.PREVIEW_STABILIZATION)
             preferredFeatures.add(GroupableFeatures.VIDEO_STABILIZATION)
@@ -2049,7 +2092,7 @@ class CamConfig(private val mActivity: MainActivity) {
         if (isVideoMode && snapshotUseCase != null) {
             val probeKey = SnapshotProbeKey(
                 lensFacing, videoQuality, usesFeatureGroup, captureMode, selectHighestResolution,
-                useHdr, useFps60
+                useHdr, useFps60 && !vendorFpsActive
             )
 
             if (!snapshotDropReason.containsKey(probeKey)) {
@@ -2082,7 +2125,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 // notice is genuinely true then.
                 val requiredFeatures = listOfNotNull(
                     videoQualityFeature,
-                    GroupableFeature.FPS_60.takeIf { usesFeatureGroup && useFps60 },
+                    GroupableFeature.FPS_60.takeIf { usesFeatureGroup && useFps60 && !vendorFpsActive },
                     GroupableFeature.HDR_HLG10.takeIf { usesFeatureGroup && useHdr },
                 ).toSet()
 
