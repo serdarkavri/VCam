@@ -51,6 +51,7 @@ import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.internal.muxer.MediaMuxerImpl
+import app.grapheneos.camera.capturer.useLimitedRangeHlg
 import androidx.core.content.ContextCompat
 import androidx.core.view.children
 import androidx.lifecycle.LiveData
@@ -1812,6 +1813,8 @@ class CamConfig(private val mActivity: MainActivity) {
                 // is what every release up to 1.5 used, keeps up. Both live in an internal
                 // package, so this has to be re-checked on every camera-video upgrade.
                 recorderBuilder.setMuxerFactory { MediaMuxerImpl() }
+
+                if (useHdr) recorderBuilder.useLimitedRangeHlg()
 
                 if (!usesFeatureGroup) {
                     recorderBuilder.setQualitySelector(QualitySelector.from(videoQuality))

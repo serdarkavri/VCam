@@ -9,3 +9,9 @@
 -keepclassmembers class androidx.camera.core.internal.utils.ImageUtil {
     private static byte[] cropJpegByteArray(byte[], android.graphics.Rect, int);
 }
+
+# LimitedRangeHlg reaches the package-private Recorder.Builder#setVideoEncoderFactory by
+# reflection. Nothing else calls it, so without this rule R8 removes it and the lookup fails.
+-keepclassmembers class androidx.camera.video.Recorder$Builder {
+    androidx.camera.video.Recorder$Builder setVideoEncoderFactory(androidx.camera.video.internal.encoder.EncoderFactory);
+}

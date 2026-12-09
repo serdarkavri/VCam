@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.2.1
+
+- HDR video is now recorded as limited-range HLG, like the Samsung camera does. CameraX asked the encoder for full-range HLG, which players showed washed out. The encoder data space is changed through CameraX's internal encoder factory (reflection plus an R8 keep rule); if that ever fails the recording stays full-range HDR.
+
 ## v1.2.0
 
 - HDR video (roadmap Phase 2). New "HDR video" switch in the quick settings panel, video mode only, off by default. Shown only when the camera reports `HLG_10_BIT`. Records 10-bit HLG; with EIS on it is requested as `GroupableFeature.HDR_HLG10` in the feature group, otherwise through the preview and video dynamic range setters.
