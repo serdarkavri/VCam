@@ -48,8 +48,8 @@ android {
         applicationId = "com.vcam.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 105
-        versionName = "1.3.3"
+        versionCode = 108
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -73,6 +73,8 @@ android {
 
         create("play") {
             initWith(getByName("release"))
+            // Library modules only have debug and release.
+            matchingFallbacks += "release"
             applicationIdSuffix = ".play"
             if (useKeystoreProperties) {
                 signingConfig = signingConfigs.getByName("play")
@@ -82,6 +84,8 @@ android {
 
     buildFeatures {
         viewBinding = true
+        // Required because :photon-core uses data binding.
+        dataBinding = true
         buildConfig = true
         resValues = true
     }
@@ -92,6 +96,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":photon-core"))
+
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.constraintlayout)

@@ -245,4 +245,6 @@
 
     <string name="wait_for_focus_lock">Wait for Focus Lock</string>
     <string name="invalid_photo_quality_value">Invalid value set for photo quality</string>
+    <string name="photon_self_test">Photon engine test</string>
+    <string name="photon_self_test_running">Testing…</string>
 </resources>
