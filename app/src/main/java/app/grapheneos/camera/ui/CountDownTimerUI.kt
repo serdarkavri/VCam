@@ -40,16 +40,15 @@ class CountDownTimerUI @JvmOverloads constructor(
         camConfig = mainActivity.camConfig
     }
 
-    // Counts down a capture that is already under way. Unlike startTimer() it leaves the controls
-    // alone and takes no picture at the end.
+    // Counts down on the shutter button a capture that is already under way. Unlike startTimer() it
+    // leaves the controls alone and takes no picture at the end. This view is no place for it: the
+    // blurred frame shown while the camera is away covers it.
     fun showRemaining(durationMs: Long) {
         hideRemaining()
-        alpha = 1f
-        textSize = endSize
-        visibility = View.VISIBLE
+        mActivity.cbText.visibility = View.VISIBLE
         remainingTimer = object : CountDownTimer(durationMs, 200L) {
             override fun onTick(pendingMs: Long) {
-                text = ((pendingMs + 999) / 1000).toString()
+                mActivity.cbText.text = ((pendingMs + 999) / 1000).toString()
             }
 
             override fun onFinish() = hideRemaining()
@@ -60,7 +59,7 @@ class CountDownTimerUI @JvmOverloads constructor(
         val running = remainingTimer ?: return
         running.cancel()
         remainingTimer = null
-        visibility = View.GONE
+        mActivity.updateSelfTimerBadge()
     }
 
     fun startTimer() {
