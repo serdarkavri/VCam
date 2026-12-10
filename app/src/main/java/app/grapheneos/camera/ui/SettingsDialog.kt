@@ -208,7 +208,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                 mActivity.showMessage(
                     getString(R.string.four_by_three_unsupported_in_video)
                 )
-            } else if (camConfig.isPhotonNight) {
+            } else if (camConfig.isPhotonBurst) {
                 updateAspectRatioToggle(is16by9 = false)
                 mActivity.showMessage(getString(R.string.night_is_four_by_three))
             } else {
@@ -590,7 +590,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE
 
         naturalProcessingSetting.visibility =
-            if (camConfig.isPhotoColorAdjustable && !camConfig.isPhotonNight) {
+            if (camConfig.isPhotoColorAdjustable && !camConfig.isPhotonBurst) {
                 View.VISIBLE
             } else {
                 View.GONE

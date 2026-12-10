@@ -34,7 +34,8 @@ private const val FEWEST_USABLE_FRAMES = 3
 private const val TIMEOUT_MS = 15_000L
 
 /**
- * Shoots a night burst on the camera by itself. CameraX hands out one still at a time and applies a
+ * Shoots a RAW burst on the camera by itself, with the exposure and frame count [style] gives the
+ * metered scene. CameraX hands out one still at a time and applies a
  * manual exposure to its preview too, so every long frame waited about a second behind the preview;
  * here the whole burst goes to the sensor at once.
  *
@@ -48,7 +49,8 @@ class NightBurst(
     private val rawSize: Size,
     private val focusDistance: Float?,
     private val awbMode: Int,
-    private val frameCount: Int,
+    private val style: PhotonEngine.Style,
+    private val maxFrames: Int,
     private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult) -> Unit,
     private val onError: (Exception) -> Unit,
 ) {
@@ -59,6 +61,7 @@ class NightBurst(
 
     private var warmUpFrames = 0
     private var burstStartedAt = 0L
+    private var frameCount = 0
 
     private val frames = ArrayList<PhotonEngine.Frame>()
     private val results = HashMap<Long, TotalCaptureResult>()
@@ -213,21 +216,24 @@ class NightBurst(
         val raw = checkNotNull(rawReader)
         val meteredTimeNs = checkNotNull(metered.get(CaptureResult.SENSOR_EXPOSURE_TIME))
         val meteredIso = checkNotNull(metered.get(CaptureResult.SENSOR_SENSITIVITY))
-        val exposure = PhotonEngine.nightExposure(characteristics, meteredTimeNs, meteredIso)
+        val plan = PhotonEngine.plan(
+            style, characteristics, meteredTimeNs, meteredIso, maxFrames,
+        )
         Log.d(
-            TAG, "after $warmUpFrames frames metered $meteredTimeNs ns ISO $meteredIso, " +
-                    "burst ${exposure.timeNs} ns ISO ${exposure.iso}"
+            TAG, "$style after $warmUpFrames frames metered $meteredTimeNs ns ISO $meteredIso, " +
+                    "burst ${plan.frames} x ${plan.timeNs} ns ISO ${plan.iso}"
         )
 
         val request = request(camera, CameraDevice.TEMPLATE_STILL_CAPTURE, raw.surface).apply {
             set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-            set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure.timeNs)
-            set(CaptureRequest.SENSOR_SENSITIVITY, exposure.iso)
-            set(CaptureRequest.SENSOR_FRAME_DURATION, exposure.timeNs)
+            set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.timeNs)
+            set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
+            set(CaptureRequest.SENSOR_FRAME_DURATION, plan.timeNs)
             // One white balance for every frame of the merge
             set(CaptureRequest.CONTROL_AWB_LOCK, true)
         }.build()
 
+        frameCount = plan.frames
         burstStartedAt = SystemClock.elapsedRealtime()
         session.captureBurst(List(frameCount) { request }, burstCallback, handler)
     }
@@ -280,6 +286,8 @@ class NightBurst(
     }
 
     private fun finishIfComplete() {
+        // Nothing to finish before the burst is under way
+        if (frameCount == 0) return
         if (results.size + failedCaptures < frameCount) return
         val usable = frames.filter { results.containsKey(it.timestampNs()) }
         if (usable.size < results.size - lostImages) return

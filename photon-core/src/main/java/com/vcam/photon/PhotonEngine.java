@@ -5,6 +5,7 @@ import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.TotalCaptureResult;
 import android.util.Range;
+import android.util.SizeF;
 
 import androidx.annotation.MainThread;
 import androidx.annotation.WorkerThread;
@@ -67,14 +68,24 @@ public final class PhotonEngine {
         }
     }
 
-    /** A manual exposure for the frames of a burst. */
-    public static final class Exposure {
+    /** Which of PhotonCamera's capture modes a burst follows. */
+    public enum Style {
+        /** Long handheld shutter, every frame there is. */
+        NIGHT,
+        /** A short handheld shutter, longer only in the dark, and fewer frames in good light. */
+        PHOTO,
+    }
+
+    /** The manual exposure for every frame of a burst, and how many frames to shoot. */
+    public static final class Plan {
         public final long timeNs;
         public final int iso;
+        public final int frames;
 
-        private Exposure(long timeNs, int iso) {
+        private Plan(long timeNs, int iso, int frames) {
             this.timeNs = timeNs;
             this.iso = iso;
+            this.frames = frames;
         }
     }
 
@@ -84,52 +95,85 @@ public final class PhotonEngine {
         final CameraCharacteristics characteristics;
         final TotalCaptureResult result;
         final int rotationDegrees;
+        final Style style;
         final List<Frame> frames;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
-                     int rotationDegrees, List<Frame> frames) {
+                     int rotationDegrees, Style style, List<Frame> frames) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
             this.rotationDegrees = rotationDegrees;
+            this.style = style;
             this.frames = frames;
         }
     }
 
     private static final Object PROCESSING_LOCK = new Object();
-    // PhotonCamera's handheld night limits (private constants of IsoExpoSelector).
-    private static final long SHUTTER_RAMP_START_NS = ExposureIndex.sec / 8;
-    private static final long LONGEST_SHUTTER_NS = ExposureIndex.sec / 3;
+    // PhotonCamera's handheld limits (private constants of IsoExpoSelector).
+    private static final long NIGHT_RAMP_START_NS = ExposureIndex.sec / 8;
+    private static final long NIGHT_LONGEST_NS = ExposureIndex.sec / 3;
+    private static final long PHOTO_RAMP_START_NS = ExposureIndex.sec / 30;
+    private static final long PHOTO_LONGEST_NS = ExposureIndex.sec / 15;
     private static final double SHUTTER_RAMP_STOPS = 4.0;
+    // Photo mode spends less of the ISO range before it trades ISO for shutter
+    private static final double NIGHT_ISO_SCALE = 7000.0;
+    private static final double PHOTO_ISO_SCALE = 3000.0;
 
     private PhotonEngine() {
     }
 
     /**
-     * The exposure PhotonCamera's handheld night mode uses for a scene that auto exposure metered
-     * at this time and ISO: about the same total, with a longer shutter and a lower ISO, so that
-     * the sensor collects the light instead of amplifying a short shot.
+     * The burst PhotonCamera shoots in this mode for a scene that auto exposure metered at this
+     * time and ISO. Night keeps about the same total with a longer shutter and a lower ISO, so
+     * that the sensor collects the light instead of amplifying a short shot; photo stays short
+     * enough for a moving hand and takes fewer frames in good light.
      */
-    public static Exposure nightExposure(CameraCharacteristics characteristics,
-                                         long meteredTimeNs, int meteredIso) {
+    public static Plan plan(Style style, CameraCharacteristics characteristics,
+                            long meteredTimeNs, int meteredIso, int maxFrames) {
         Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> isos = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         Integer analog = characteristics.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
         if (times == null || isos == null || analog == null) {
-            return new Exposure(meteredTimeNs, meteredIso);
+            return new Plan(meteredTimeNs, meteredIso, maxFrames);
         }
 
-        // The steps of IsoExpoSelector.GenerateExpoPair in night mode. That method reads the
+        // The steps of IsoExpoSelector.GenerateExpoPair, without the gyro, the exposure
+        // compensation and the bracketing, which are off by default. That method reads the
         // metering from Photon's own camera controller, so it cannot be called from here.
         IsoExpoSelector.ExpoPair pair = new IsoExpoSelector.ExpoPair(
                 meteredTimeNs, times.getLower(), times.getUpper(),
                 meteredIso, isos.getLower(), isos.getUpper(), analog);
         pair.normalizeiso100();
-        pair.applyShutterPriorityCurve(SHUTTER_RAMP_START_NS, LONGEST_SHUTTER_NS, SHUTTER_RAMP_STOPS);
-        if (pair.normalizedIso() >= 12700.0 / 7000.0) pair.ReduceIso();
-        pair.capExposurePreservingEnergy(LONGEST_SHUTTER_NS);
+        if (style == Style.NIGHT) {
+            pair.applyShutterPriorityCurve(NIGHT_RAMP_START_NS, NIGHT_LONGEST_NS, SHUTTER_RAMP_STOPS);
+            if (pair.normalizedIso() >= 12700.0 / NIGHT_ISO_SCALE) pair.ReduceIso();
+            pair.capExposurePreservingEnergy(NIGHT_LONGEST_NS);
+        } else {
+            // A longer lens shakes more: the reciprocal rule from a 24 mm baseline
+            double scale = Math.min(focalScale(characteristics), 1.0);
+            long longest = (long) (PHOTO_LONGEST_NS * scale);
+            long rampStart = Math.min((long) (PHOTO_RAMP_START_NS * scale), longest);
+            pair.applyShutterPriorityCurve(rampStart, longest, SHUTTER_RAMP_STOPS);
+            if (pair.normalizedIso() >= 12700.0 / PHOTO_ISO_SCALE) pair.ReduceIso();
+        }
         pair.denormalizeSystem();
-        return new Exposure(pair.exposure, pair.iso);
+        return new Plan(pair.exposure, pair.iso, frameCount(style, meteredIso, analog, maxFrames));
+    }
+
+    // FrameNumberSelector.getFrames: a bright scene needs fewer frames to lose its noise
+    private static int frameCount(Style style, int meteredIso, int analogIso, int maxFrames) {
+        if (style == Style.NIGHT) return maxFrames;
+        double frames = Math.exp(1.3595 + 1.0020 * meteredIso / analogIso) / 9 * maxFrames;
+        return Math.min(Math.max((int) frames, Math.min(8, maxFrames)), maxFrames);
+    }
+
+    private static double focalScale(CameraCharacteristics characteristics) {
+        float[] focalLengths = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        SizeF sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        if (focalLengths == null || focalLengths.length == 0 || sensor == null) return 1.0;
+        double focal35mm = 36.0 / sensor.getWidth() * focalLengths[0];
+        return 24.0 / Math.max(focal35mm, 10.0);
     }
 
     /** Loads settings and device profiles and starts compiling the Vulkan pipelines. */
@@ -188,7 +232,8 @@ public final class PhotonEngine {
 
             Settings settings = PhotonCamera.getSettings();
             settings.mCameraID = burst.cameraId;
-            settings.selectedMode = CameraMode.NIGHT;
+            CameraMode mode = burst.style == Style.NIGHT ? CameraMode.NIGHT : CameraMode.PHOTO;
+            settings.selectedMode = mode;
             settings.binning = false;
             settings.ultraHdr = false;
             settings.frameCount = burst.frames.size();
@@ -205,7 +250,7 @@ public final class PhotonEngine {
 
                 ParseExif.ExifData exif = new ParseExif.ExifData();
                 HdrxProcessor processor = new HdrxProcessor(outcome);
-                processor.configure(ImageFormatConfig.SAVE_JPEG, CameraMode.NIGHT);
+                processor.configure(ImageFormatConfig.SAVE_JPEG, mode);
                 processor.start(new File(output.getPath() + ".dng").toPath(), output.toPath(), exif,
                         new ArrayList<>(), frames, exposures, CaptureController.RAW_FORMAT,
                         burst.rotationDegrees, burst.characteristics, burst.result,

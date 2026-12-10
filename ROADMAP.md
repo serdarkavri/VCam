@@ -45,6 +45,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 6.1 Derleme kanıtı: `:photon-core` + `:photon-circularbar` kütüphane modülleri CI'da derleniyor (Java + NDK 27, yalnızca arm64-v8a, release AAR ~45 MB). Uygulama henüz bağlı değil
 - [x] 6.2 `com.vcam.photon.PhotonEngine` giriş noktası, `:app` bağlandı (v1.4.0). S25 Ultra'da "Photon engine test" OK
 - [x] 6.3 "Gece" sekmesi: CameraX RAW 8 kare + `TotalCaptureResult` → `PhotonEngine.process` (v1.5.0). v1.5.3 uzun pozlama + 15 kare (3.4), S25 Ultra'da çalışıyor (parlak, detaylı). Eksik: bracketing, gyro verisi, yakınlaştırma
+- [~] 6.5 PHOTOFOTO modu: Photon fotoğraf modu (en çok ~1/15 s, ışığa göre 8-15 kare), ön+arka, v1.6.0 cihaz testi bekliyor. Eksik: yakınlaştırma, jiroskop
 - [ ] 6.4 Photon özellikleri tek tek: RAW/DNG, manuel/pro mod, galeri, cihaz profilleri
 - Güncelleme: `gh repo sync serdarkavri/PhotonCamera -b dev` sonra `git submodule update --remote photon`
 

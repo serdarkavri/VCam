@@ -82,6 +82,7 @@
     <string name="portrait_mode">PORTRAIT</string>
     <string name="hdr_mode">HDR</string>
     <string name="night_mode">NIGHT</string>
+    <string name="photofoto_mode">PHOTOFOTO</string>
     <string name="face_retouch_mode">FACE RETOUCH</string>
     <string name="auto_mode">AUTO</string>
     <string name="qr_scan_mode">QR SCAN</string>
@@ -251,7 +252,9 @@
     <string name="photon_self_test_running">Testing…</string>
     <string name="night_hold_still">Night mode: hold still</string>
     <string name="night_processing">Processing night photo…</string>
-    <string name="night_busy">Still processing the last night photo</string>
-    <string name="night_failed">Night photo failed</string>
-    <string name="night_is_four_by_three">Night mode photos are always 4:3</string>
+    <string name="hold_still">Hold still</string>
+    <string name="photofoto_processing">Processing photo…</string>
+    <string name="night_busy">Still processing the last photo</string>
+    <string name="night_failed">Photo processing failed</string>
+    <string name="night_is_four_by_three">Night and PhotoFoto photos are always 4:3</string>
 </resources>

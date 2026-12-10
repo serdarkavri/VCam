@@ -16,13 +16,14 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
 import com.vcam.photon.PhotonEngine
 import java.io.File
 import java.util.concurrent.Executors
 
 private const val TAG = "NightCapturer"
-// What PhotonCamera shoots by default
+// What PhotonCamera shoots by default; photo mode takes fewer in good light
 private const val BURST_FRAMES = 15
 // How long CameraX gets to close the camera before the burst gives up
 private const val CAMERA_RELEASE_TIMEOUT_MS = 3_000L
@@ -33,9 +34,10 @@ private const val CAMERA_SWAP_MS = 3_000L
 private const val SHORTEST_FRAME_NS = 33_000_000L
 
 /**
- * Night mode on cameras without a vendor night extension: a burst of RAW frames with a long
- * shutter, merged by the PhotonCamera engine into one JPEG, which then goes through the usual
- * [ImageSaver]. The burst takes the camera away from CameraX for a moment, see [NightBurst].
+ * Night and PhotoFoto modes: a burst of RAW frames, merged by the PhotonCamera engine into one
+ * JPEG, which then goes through the usual [ImageSaver]. Night mode (on cameras without a vendor
+ * night extension) uses a long shutter, PhotoFoto PhotonCamera's photo mode exposure. The burst
+ * takes the camera away from CameraX for a moment, see [NightBurst].
  */
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 class NightCapturer(private val capturer: ImageCapturer) {
@@ -62,6 +64,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val rawSize: Size,
         val rotationDegrees: Int,
         val focusDistance: Float?,
+        val style: PhotonEngine.Style,
     )
 
     private val activity = capturer.mActivity
@@ -96,6 +99,11 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 imageCapture.resolutionInfo?.resolution ?: largestRawSize(characteristics),
                 camera.cameraInfo.getSensorRotationDegrees(imageCapture.targetRotation),
                 lastResult.value?.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { focusable },
+                if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
+                    PhotonEngine.Style.PHOTO
+                } else {
+                    PhotonEngine.Style.NIGHT
+                },
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
@@ -105,8 +113,10 @@ class NightCapturer(private val capturer: ImageCapturer) {
         }
 
         pending = shot
-        activity.showMessage(R.string.night_hold_still)
-        activity.cdTimer.showRemaining(expectedWaitMs(shot.characteristics))
+        activity.showMessage(
+            if (shot.style == PhotonEngine.Style.NIGHT) R.string.night_hold_still else R.string.hold_still
+        )
+        activity.cdTimer.showRemaining(expectedWaitMs(shot))
 
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
@@ -125,16 +135,17 @@ class NightCapturer(private val capturer: ImageCapturer) {
     }
 
     // From the shutter press until the preview is back, going by what the preview is metering now
-    private fun expectedWaitMs(characteristics: CameraCharacteristics): Long {
+    private fun expectedWaitMs(shot: Shot): Long {
         val result = lastResult.value
         val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
-        val frameNs = if (timeNs != null && iso != null) {
-            PhotonEngine.nightExposure(characteristics, timeNs, iso).timeNs
+        val plan = if (timeNs != null && iso != null) {
+            PhotonEngine.plan(shot.style, shot.characteristics, timeNs, iso, BURST_FRAMES)
         } else {
-            0L
+            null
         }
-        return CAMERA_SWAP_MS + BURST_FRAMES * maxOf(frameNs, SHORTEST_FRAME_NS) / 1_000_000
+        val frameNs = maxOf(plan?.timeNs ?: 0L, SHORTEST_FRAME_NS)
+        return CAMERA_SWAP_MS + (plan?.frames ?: BURST_FRAMES) * frameNs / 1_000_000
     }
 
     private fun largestRawSize(characteristics: CameraCharacteristics): Size {
@@ -172,6 +183,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
             shot.rawSize,
             shot.focusDistance,
             capturer.camConfig.whiteBalance,
+            shot.style,
             BURST_FRAMES,
             onShot = { frames, result ->
                 mainExecutor.execute { onShot(shot, frames, result) }
@@ -184,7 +196,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
         if (pending !== shot) return
         cancel()
         capturer.onCaptureError(
-            ImageCaptureException(ImageCapture.ERROR_UNKNOWN, "Unable to shoot the night burst", cause)
+            ImageCaptureException(ImageCapture.ERROR_UNKNOWN, "Unable to shoot the burst", cause)
         )
         restartPreview()
     }
@@ -203,7 +215,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
         burst = null
         isProcessing = true
         capturer.onCaptureSuccess()
-        activity.showMessage(R.string.night_processing)
+        activity.showMessage(
+            if (shot.style == PhotonEngine.Style.NIGHT) R.string.night_processing else R.string.photofoto_processing
+        )
         // Brings the preview back while the engine works
         restartPreview()
         process(shot, frames, result)
@@ -220,7 +234,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 val jpeg = PhotonEngine.process(
                     PhotonEngine.Burst(
                         shot.cameraId, shot.characteristics, result,
-                        shot.rotationDegrees, frames,
+                        shot.rotationDegrees, shot.style, frames,
                     ),
                     File(cacheDir, "night_${System.currentTimeMillis()}"),
                 )

@@ -84,7 +84,7 @@ class ImageCapturer(val mActivity: MainActivity) {
             return
         }
 
-        if (camConfig.isPhotonNight && nightCapturer.isProcessing) {
+        if (camConfig.isPhotonBurst && nightCapturer.isProcessing) {
             mActivity.showMessage(R.string.night_busy)
             return
         }
@@ -121,7 +121,7 @@ class ImageCapturer(val mActivity: MainActivity) {
         currentImageSaver = imageSaver
 
         fadeCaptureButton()
-        if (camConfig.isPhotonNight) {
+        if (camConfig.isPhotonBurst) {
             nightCapturer.capture(imageCapture, imageSaver)
         } else {
             imageCapture.takePicture(ImageSaver.imageCaptureCallbackExecutor, imageSaver)

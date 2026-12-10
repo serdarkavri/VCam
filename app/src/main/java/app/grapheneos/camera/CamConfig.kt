@@ -88,6 +88,8 @@ enum class CameraMode(val extensionMode: Int, val uiName: Int) {
     FACE_RETOUCH(ExtensionMode.FACE_RETOUCH, R.string.face_retouch_mode),
     PORTRAIT(ExtensionMode.BOKEH, R.string.portrait_mode),
     NIGHT(ExtensionMode.NIGHT, R.string.night_mode),
+    // PhotonCamera's photo mode: a RAW burst merged by its engine
+    PHOTOFOTO(ExtensionMode.NONE, R.string.photofoto_mode),
     HDR(ExtensionMode.HDR, R.string.hdr_mode),
     CAMERA(ExtensionMode.NONE, R.string.camera),
     VIDEO(ExtensionMode.NONE, R.string.video),
@@ -426,7 +428,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 }
 
                 // The RAW burst is the whole sensor
-                isPhotonNight -> {
+                isPhotonBurst -> {
                     AspectRatio.RATIO_4_3
                 }
 
@@ -628,7 +630,7 @@ class CamConfig(private val mActivity: MainActivity) {
     // Photos only, night shots included. A vendor extension runs its own color processing.
     val isPhotoColorAdjustable: Boolean
         get() = !isVideoMode && !isQRMode &&
-                (currentMode.extensionMode == ExtensionMode.NONE || isPhotonNight)
+                (currentMode.extensionMode == ExtensionMode.NONE || isPhotonBurst)
 
     // Through Camera2CameraControl because CameraX asks for automatic white balance itself, and
     // only options set this way override that. They are kept per camera: set them after each bind.
@@ -639,7 +641,7 @@ class CamConfig(private val mActivity: MainActivity) {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, whiteBalance)
         }
         // Night shots are merged from RAW frames, which the camera does not process
-        if (isPhotoColorAdjustable && !isPhotonNight && naturalProcessing) {
+        if (isPhotoColorAdjustable && !isPhotonBurst && naturalProcessing) {
             val info = Camera2CameraInfo.from(camera.cameraInfo)
             val edgeModes =
                 info.getCameraCharacteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
@@ -1713,7 +1715,7 @@ class CamConfig(private val mActivity: MainActivity) {
             .build()
 
         // Vcam's own night mode needs nothing from the vendor
-        val ownNight = currentMode == CameraMode.NIGHT && isPhotonNightSupported(lensFacing)
+        val ownNight = currentMode == CameraMode.NIGHT && isPhotonSupported(lensFacing)
 
         if (currentMode.extensionMode != ExtensionMode.NONE && !ownNight) {
             extensionsManager?.let { em ->
@@ -1948,16 +1950,23 @@ class CamConfig(private val mActivity: MainActivity) {
 
         val extMode = currentMode.extensionMode
         var appliedExtension: Pair<Int, Int>? = null
-        isPhotonNight = false
+        isPhotonBurst = false
         if (extMode != ExtensionMode.NONE) {
             val em = extensionsManager
             if (em != null && isExtensionUsable(cameraSelector, lensFacing, extMode)) {
                 appliedExtension = lensFacing to extMode
                 cameraSelector = em.getExtensionEnabledCameraSelector(cameraSelector, extMode)
-            } else if (currentMode == CameraMode.NIGHT && isPhotonNightSupported(lensFacing)) {
-                isPhotonNight = true
+            } else if (currentMode == CameraMode.NIGHT && isPhotonSupported(lensFacing)) {
+                isPhotonBurst = true
             } else {
                 Log.e(TAG, "Mode $currentMode isn't available for this device")
+            }
+        }
+        if (currentMode == CameraMode.PHOTOFOTO) {
+            if (isPhotonSupported(lensFacing)) {
+                isPhotonBurst = true
+            } else {
+                Log.e(TAG, "This camera has no RAW output, PhotoFoto takes plain photos")
             }
         }
 
@@ -2007,7 +2016,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
         val captureMode = when {
             // A burst has to follow the shutter, not lock focus per frame or reach into the past
-            isPhotonNight -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+            isPhotonBurst -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
             waitForFocusLock -> ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
             // CameraX drops ZSL for extensions only after binding, too late for the session.
             enableZsl && appliedExtension == null -> ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
@@ -2127,7 +2136,7 @@ class CamConfig(private val mActivity: MainActivity) {
                     val resolutionSelectorBuilder = ResolutionSelector.Builder()
                         .setAspectRatioStrategy(aspectRatioStrategy)
 
-                    if (selectHighestResolution && !isPhotonNight) {
+                    if (selectHighestResolution && !isPhotonBurst) {
                         resolutionSelectorBuilder.setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
                     }
 
@@ -2137,7 +2146,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
                     it.setJpegQuality(photoQuality)
 
-                    if (isPhotonNight) {
+                    if (isPhotonBurst) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW)
                         it.setFlashMode(ImageCapture.FLASH_MODE_OFF)
                         Camera2Interop.Extender(it)
@@ -2449,10 +2458,10 @@ class CamConfig(private val mActivity: MainActivity) {
         }
     }
 
-    // Without a vendor night extension, night mode is Vcam's own: a RAW burst merged by the
+    // PhotoFoto, and night mode without a vendor night extension: a RAW burst merged by the
     // PhotonCamera engine. arm64 only, and only in the plain camera activity: lock screen sessions
     // must not write the engine's preferences, and capture intents expect one quick shot.
-    private fun isPhotonNightSupported(lensFacing: Int): Boolean {
+    private fun isPhotonSupported(lensFacing: Int): Boolean {
         if (mActivity.javaClass != MainActivity::class.java) return false
         if ("arm64-v8a" !in Build.SUPPORTED_64_BIT_ABIS) return false
 
@@ -2469,8 +2478,8 @@ class CamConfig(private val mActivity: MainActivity) {
                 ImageCapture.getImageCaptureCapabilities(cameraInfo).supportedOutputFormats
     }
 
-    // Whether the bound camera takes night photos through PhotonCamera
-    var isPhotonNight = false
+    // Whether the bound camera takes its photos as a burst merged by PhotonCamera
+    var isPhotonBurst = false
         private set
 
     // probeOnMiss is false because tab refreshes must never pay for a vendor probe on the main
@@ -2481,11 +2490,13 @@ class CamConfig(private val mActivity: MainActivity) {
             when (it) {
                 CameraMode.CAMERA, CameraMode.VIDEO -> true
                 CameraMode.QR_SCAN -> mActivity !is SecureMainActivity
+                CameraMode.PHOTOFOTO -> isPhotonSupported(CameraSelector.LENS_FACING_BACK) ||
+                        isPhotonSupported(CameraSelector.LENS_FACING_FRONT)
                 else -> {
                     check(it.extensionMode != ExtensionMode.NONE)
                     (it == CameraMode.NIGHT && (
-                            isPhotonNightSupported(CameraSelector.LENS_FACING_BACK) ||
-                                    isPhotonNightSupported(CameraSelector.LENS_FACING_FRONT)
+                            isPhotonSupported(CameraSelector.LENS_FACING_BACK) ||
+                                    isPhotonSupported(CameraSelector.LENS_FACING_FRONT)
                             )) || isExtensionUsable(
                         FRONT_CAMERA_SELECTOR, CameraSelector.LENS_FACING_FRONT,
                         it.extensionMode, probeOnMiss = false
