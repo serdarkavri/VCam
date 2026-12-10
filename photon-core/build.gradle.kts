@@ -128,8 +128,16 @@ abstract class PatchPhotonSources : DefaultTask() {
             marker, "prepareVulkanPipelines(", "vulkanPipelinesReady", "mSupportedDevice = new SupportedDevice(",
             "mSettings = new Settings();", "mPreviewParameters", "mAssetLoader",
         )
-        check(required.all { it in text }) { "PhotonCamera changed upstream; update PatchPhotonSources" }
-        file.writeText(text.replace(marker, LIBRARY_START + marker))
+        // Photon's switches save themselves through getInstance, which otherwise only knows an
+        // Activity of Photon's own application.
+        val lookup = "    public static PhotonCamera getInstance(Context context) {\n"
+        check(required.all { it in text } && lookup in text) {
+            "PhotonCamera changed upstream; update PatchPhotonSources"
+        }
+        val found = "        if (!(context instanceof Activity) && sPhotonCamera != null) return sPhotonCamera;\n"
+        file.writeText(
+            text.replace(lookup, lookup + found).replace(marker, LIBRARY_START + marker)
+        )
     }
 
     private companion object {
@@ -171,6 +179,10 @@ abstract class PatchPhotonSources : DefaultTask() {
         mSettings = new Settings();
         mPreviewParameters = new PreviewParameters();
         mAssetLoader = new AssetLoader(this);
+        // Photon writes the preference defaults from its camera screen. Without them sliders
+        // and lists read as 0: grey photos, an RGGB sensor layout forced and no denoising.
+        androidx.preference.PreferenceManager.setDefaultValues(
+                this, com.particlesdevs.photoncamera.R.xml.preferences, true);
         PreferenceKeys.setDefaults(this);
         mSettings.loadCache();
         mSupportedDevice.loadCheck();

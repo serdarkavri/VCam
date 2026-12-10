@@ -2,6 +2,11 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.5.2
+
+- Night mode: photos came out grey. PhotonCamera's settings defaults were never written inside Vcam, so saturation was 0, the sensor colour layout was forced to RGGB and noise reduction was off. The defaults are written when the engine starts.
+- Colour, brightness and noise are not verified on a device yet.
+
 ## v1.5.1
 
 - Night mode: fixed "HdrX Processing Failed" on every shot. The engine tried to read colour values from PhotonCamera's own preview, which does not exist inside Vcam; the values of the captured frames are used now.
