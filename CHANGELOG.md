@@ -6,6 +6,7 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
 - Açılış hızlandı: kamera artık cihaz uzantılarının sorgulanmasını beklemeden başlıyor (S25 Ultra'da ilk açılışta ~1.1 s).
 - Açılışta kameranın bazen iki kez kurulması düzeltildi.
+- Uygulamaya geri dönünce kamera artık iki kez değil bir kez kuruluyor (~0.3 s).
 
 ## v1.5.3
 

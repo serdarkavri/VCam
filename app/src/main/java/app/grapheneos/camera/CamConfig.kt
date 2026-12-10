@@ -322,6 +322,9 @@ class CamConfig(private val mActivity: MainActivity) {
     var cameraProvider: ProcessCameraProvider? = null
     private var extensionsManager: ExtensionsManager? = null
 
+    // The config of the latest bind, which is what unbinding it takes
+    private var boundSessionConfig: SessionConfig? = null
+
     var imageCapture: ImageCapture? = null
         private set
 
@@ -1787,6 +1790,16 @@ class CamConfig(private val mActivity: MainActivity) {
             .unregisterAvailabilityCallback(callback)
     }
 
+    // Resuming binds the camera afresh. Left bound, CameraX would first reopen it on start with the
+    // old configuration, and the S25 Ultra spends about 0.3 s configuring those streams for
+    // nothing. Only this activity's own bind is removed: another one may already be using the
+    // provider by the time this one stops.
+    fun releaseCamera() {
+        val sessionConfig = boundSessionConfig ?: return
+        boundSessionConfig = null
+        cameraProvider?.unbind(sessionConfig)
+    }
+
     // Start the camera with latest hard configuration
     @SuppressLint("RestrictedApi")
     fun startCamera(forced: Boolean = false) {
@@ -2230,6 +2243,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 mActivity, cameraSelector,
                 sessionConfig
             )
+            boundSessionConfig = sessionConfig
         } catch (exception: RuntimeException) {
             // A vendor extension can still fail to initialize at bind time even though the
             // pre-flight probe in isExtensionUsable() passed. When one was applied, record the

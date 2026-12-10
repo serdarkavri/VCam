@@ -1996,6 +1996,8 @@ open class MainActivity : AppCompatActivity(),
         if (this::videoCapturer.isInitialized && videoCapturer.isRecording) {
             updateLastFrame()
             videoCapturer.stopRecording()
+        } else {
+            camConfig.releaseCamera()
         }
         super.onStop()
     }

@@ -50,7 +50,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 
 ## Faz 7: Hız ve kalite (A planı: Vcam taban)
 - [x] 7.1 Açılış: kamera uzantı sorgusunu beklemez, `initializeCamera` tek sefer (v1.5.4)
-- [ ] 7.2 Uygulamaya dönüşte kamera bir kez kurulur
+- [x] 7.2 Uygulamaya dönüşte kamera bir kez kurulur (v1.5.4, arka plana geçince unbind)
 - [ ] 7.3 Gece: ayrı Camera2 burst yolu (~18 s yerine hedef ~5 s)
 - [ ] 7.4 Düşük ışıkta normal fotoğraf Photon motorundan
 - [ ] 7.5 Beyaz dengesi düzeltmesi (sarı-yeşil ton)
