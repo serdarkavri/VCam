@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.10.0
+
+- Gece ve PhotoFoto'da "Vcam white balance" anahtarı (varsayılan kapalı): beyaz dengesi kameranın tahmini yerine Vcam'in RAW kareden yaptığı hesapla belirlenir ("shades of gray": her rengin 6-norm ortalaması; patlamış, çok karanlık pikseller ve kare kenarı hariç). Yeşil-mor kayma tamamen, sarı-mavi sıcaklık dörtte üç oranında düzeltilir; sokak lambası ışığı biraz sıcak kalır. Yalnız beyaz dengesi Auto iken çalışır.
+
 ## v1.9.0
 
 - Gece ve PhotoFoto'da deklanşörden fotoğraf işlenene kadar vizörde hareketli bulanıklık animasyonu: donmuş kare hafifçe yakınlaşıp daire çizerek kayar, bulanıklık nefes alır gibi artıp azalır. İşleme bitince canlı önizleme açılır. Bu çekimlerde siyah deklanşör flaşı gösterilmez.

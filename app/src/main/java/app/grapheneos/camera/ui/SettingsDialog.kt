@@ -80,6 +80,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var naturalProcessingToggle: MaterialSwitch
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
+    var vcamWhiteBalanceToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
     var fps60Toggle: MaterialSwitch
 
@@ -96,6 +97,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var naturalProcessingSetting: View
     private var photofotoHdrSetting: View
     private var photonLowLatencySetting: View
+    private var vcamWhiteBalanceSetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
     private var selfIlluminationSetting: View
@@ -348,6 +350,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         naturalProcessingSetting = binding.naturalProcessingSetting
         photofotoHdrSetting = binding.photofotoHdrSetting
         photonLowLatencySetting = binding.photonLowLatencySetting
+        vcamWhiteBalanceSetting = binding.vcamWhiteBalanceSetting
 
         // Same order as R.array.white_balance_options
         val whiteBalanceModes = intArrayOf(
@@ -468,6 +471,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.photonLowLatencySwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             photonLowLatencyToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        vcamWhiteBalanceToggle = binding.vcamWhiteBalanceSwitch
+        vcamWhiteBalanceToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.vcamWhiteBalance = isChecked
+        }
+        binding.vcamWhiteBalanceSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            vcamWhiteBalanceToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -624,6 +637,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             }
 
         photonLowLatencySetting.visibility =
+            if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
+
+        vcamWhiteBalanceSetting.visibility =
             if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
 
         naturalProcessingSetting.visibility =

@@ -3,8 +3,13 @@ package com.vcam.photon;
 import android.content.Context;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.params.BlackLevelPattern;
 import android.hardware.camera2.TotalCaptureResult;
+import android.util.Log;
 import android.util.Range;
+import android.util.Rational;
 import android.util.SizeF;
 
 import androidx.annotation.MainThread;
@@ -29,8 +34,11 @@ import com.particlesdevs.photoncamera.util.Allocator;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +48,7 @@ import java.util.List;
  * statics, so everything it needs is set here before each call.
  */
 public final class PhotonEngine {
+    private static final String TAG = "PhotonEngine";
 
     /**
      * One RAW_SENSOR frame, already copied into the engine's native memory so the camera's
@@ -112,15 +121,18 @@ public final class PhotonEngine {
         final int rotationDegrees;
         final Style style;
         final List<Frame> frames;
+        // In place of the result's own request: HDRX takes a white balance from its gains
+        final CaptureRequest request;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
-                     int rotationDegrees, Style style, List<Frame> frames) {
+                     int rotationDegrees, Style style, List<Frame> frames, CaptureRequest request) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
             this.rotationDegrees = rotationDegrees;
             this.style = style;
             this.frames = frames;
+            this.request = request;
         }
     }
 
@@ -135,6 +147,13 @@ public final class PhotonEngine {
     private static final double NIGHT_ISO_SCALE = 7000.0;
     private static final double PHOTO_ISO_SCALE = 3000.0;
     private static final double BRACKET_LIGHT = 4.0;
+    private static final double WB_NORM = 6.0;
+    private static final double WB_CLIPPED = 0.95;
+    private static final double WB_DARKEST = 0.002;
+    private static final double WB_TEMPERATURE_SHARE = 0.75;
+    private static final int WB_FEWEST_SAMPLES = 500;
+    private static final double WB_LOWEST = 0.2;
+    private static final double WB_HIGHEST = 5.0;
 
     private PhotonEngine() {
     }
@@ -210,6 +229,115 @@ public final class PhotonEngine {
         }
         if (stabilized) scale *= 2.0;
         return Math.max(0.2, Math.min(scale, 2.5));
+    }
+
+    /**
+     * Vcam's own white balance, for light the camera misjudges, such as the yellow-green of street
+     * lights at night. The neutral point of a RAW frame by "shades of gray": the 6-norm mean of
+     * each colour, which leans on the bright parts where the light shows best. Clipped and nearly
+     * black pixels are left out, and so is the outer tenth of the frame, where lens shading tints
+     * the colour. The green-magenta tint is taken from this estimate whole, the blue-amber
+     * temperature three quarters of the way from the camera's own, so warm light stays a little
+     * warm. Returns {R/G, 1, B/G}, or null when the frame gives too little to go by.
+     */
+    @WorkerThread
+    public static float[] neutralPoint(CameraCharacteristics characteristics, CaptureResult result,
+                                       Frame frame) {
+        ImageFrame image = frame.image;
+        int width = image.width;
+        int height = image.height;
+        if (image.buffer == null || image.packedBits > 0 || image.binned) return null;
+        ByteBuffer bytes = image.buffer.duplicate().order(ByteOrder.nativeOrder());
+        ((java.nio.Buffer) bytes).rewind();
+        ShortBuffer pixels = bytes.asShortBuffer();
+        if (pixels.capacity() < width * height) return null;
+
+        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+        if (cfa == null) return null;
+        // Position of red and blue in the 2x2 quad, row by row; the other two are green
+        int red;
+        int blue;
+        switch (cfa) {
+            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB: red = 0; blue = 3; break;
+            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG: red = 1; blue = 2; break;
+            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG: red = 2; blue = 1; break;
+            case CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR: red = 3; blue = 0; break;
+            default: return null;
+        }
+
+        float[] black = new float[4];
+        float[] dynamicBlack = result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL);
+        BlackLevelPattern pattern = characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN);
+        for (int i = 0; i < 4; i++) {
+            if (dynamicBlack != null && dynamicBlack.length == 4) {
+                black[i] = dynamicBlack[i];
+            } else if (pattern != null) {
+                black[i] = pattern.getOffsetForIndex(i % 2, i / 2);
+            }
+        }
+        Integer whiteValue = result.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL);
+        if (whiteValue == null) whiteValue = characteristics.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL);
+        if (whiteValue == null) return null;
+        double range = whiteValue - (black[0] + black[1] + black[2] + black[3]) / 4;
+        if (range <= 0) return null;
+
+        // About 40 000 quads, on even rows and columns so the colour filter stays in step
+        int step = Math.max(2, (int) Math.sqrt((double) width * height / 4 / 40_000) * 2);
+        int left = width / 10 & ~1;
+        int top = height / 10 & ~1;
+        double clipped = WB_CLIPPED * range;
+        double dark = WB_DARKEST * range;
+        double sumRed = 0;
+        double sumGreen = 0;
+        double sumBlue = 0;
+        int count = 0;
+        float[] quad = new float[4];
+        for (int y = top; y + 1 < height - top; y += step) {
+            for (int x = left; x + 1 < width - left; x += step) {
+                quad[0] = (pixels.get(y * width + x) & 0xFFFF) - black[0];
+                quad[1] = (pixels.get(y * width + x + 1) & 0xFFFF) - black[1];
+                quad[2] = (pixels.get((y + 1) * width + x) & 0xFFFF) - black[2];
+                quad[3] = (pixels.get((y + 1) * width + x + 1) & 0xFFFF) - black[3];
+                if (quad[0] >= clipped || quad[1] >= clipped || quad[2] >= clipped || quad[3] >= clipped) {
+                    continue;
+                }
+                double r = Math.max(quad[red], 0) / range;
+                double b = Math.max(quad[blue], 0) / range;
+                double g = Math.max(quad[0] + quad[1] + quad[2] + quad[3] - quad[red] - quad[blue], 0)
+                        / 2 / range;
+                if ((r + 2 * g + b) / 4 < WB_DARKEST) continue;
+                sumRed += Math.pow(r, WB_NORM);
+                sumGreen += Math.pow(g, WB_NORM);
+                sumBlue += Math.pow(b, WB_NORM);
+                count++;
+            }
+        }
+        if (count < WB_FEWEST_SAMPLES || sumGreen <= 0 || sumRed <= 0 || sumBlue <= 0) return null;
+        double green = Math.pow(sumGreen, 1 / WB_NORM);
+        double ownRed = Math.pow(sumRed, 1 / WB_NORM) / green;
+        double ownBlue = Math.pow(sumBlue, 1 / WB_NORM) / green;
+
+        // Tint and temperature, as logs of the neutral point with green at 1
+        double tint = -(Math.log(ownRed) + Math.log(ownBlue)) / 2;
+        double temperature = (Math.log(ownBlue) - Math.log(ownRed)) / 2;
+        Rational[] camera = result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT);
+        if (camera != null && camera.length == 3 && camera[0].floatValue() > 0
+                && camera[1].floatValue() > 0 && camera[2].floatValue() > 0) {
+            double cameraRed = camera[0].doubleValue() / camera[1].doubleValue();
+            double cameraBlue = camera[2].doubleValue() / camera[1].doubleValue();
+            double cameraTemperature = (Math.log(cameraBlue) - Math.log(cameraRed)) / 2;
+            temperature = cameraTemperature + WB_TEMPERATURE_SHARE * (temperature - cameraTemperature);
+        }
+        float neutralRed = (float) clamp(Math.exp(-tint - temperature), WB_LOWEST, WB_HIGHEST);
+        float neutralBlue = (float) clamp(Math.exp(-tint + temperature), WB_LOWEST, WB_HIGHEST);
+        Log.d(TAG, "white balance from " + count + " quads: own R/G " + (float) ownRed + " B/G "
+                + (float) ownBlue + ", camera " + Arrays.toString(camera) + ", used R/G "
+                + neutralRed + " B/G " + neutralBlue);
+        return new float[]{neutralRed, 1f, neutralBlue};
+    }
+
+    private static double clamp(double value, double lowest, double highest) {
+        return Math.max(lowest, Math.min(highest, value));
     }
 
     /** Loads settings and device profiles and starts compiling the Vulkan pipelines. */
@@ -308,7 +436,7 @@ public final class PhotonEngine {
                 processor.start(new File(output.getPath() + ".dng").toPath(), output.toPath(), exif,
                         new ArrayList<>(), frames, exposures, CaptureController.RAW_FORMAT,
                         burst.rotationDegrees, burst.characteristics, burst.result,
-                        burst.result.getRequest(), outcome);
+                        burst.request != null ? burst.request : burst.result.getRequest(), outcome);
             } finally {
                 for (ImageFrame frame : frames) {
                     if (frame.buffer != null) frame.close();

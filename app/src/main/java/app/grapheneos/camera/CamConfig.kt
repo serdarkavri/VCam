@@ -124,6 +124,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val NATURAL_PROCESSING = "natural_processing"
             const val PHOTOFOTO_HDR = "photofoto_hdr"
             const val PHOTON_LOW_LATENCY = "photon_low_latency"
+            const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -181,6 +182,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val NATURAL_PROCESSING = false
             const val PHOTOFOTO_HDR = false
             const val PHOTON_LOW_LATENCY = false
+            const val VCAM_WHITE_BALANCE = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -642,6 +644,19 @@ class CamConfig(private val mActivity: MainActivity) {
             editor.apply()
 
             mActivity.settingsDialog.photofotoHdrToggle.isChecked = value
+        }
+
+    // Night and PhotoFoto photos take their white balance from Vcam instead of the camera
+    var vcamWhiteBalance: Boolean
+        get() {
+            return mActivity.settingsDialog.vcamWhiteBalanceToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.VCAM_WHITE_BALANCE, value)
+            editor.apply()
+
+            mActivity.settingsDialog.vcamWhiteBalanceToggle.isChecked = value
         }
 
     // Night and PhotoFoto bursts take the camera from CameraX at once and meter less
@@ -1156,6 +1171,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.VCAM_WHITE_BALANCE)) {
+            editor.putBoolean(
+                SettingValues.Key.VCAM_WHITE_BALANCE,
+                SettingValues.Default.VCAM_WHITE_BALANCE
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.PHOTON_LOW_LATENCY)) {
             editor.putBoolean(
                 SettingValues.Key.PHOTON_LOW_LATENCY,
@@ -1247,6 +1269,11 @@ class CamConfig(private val mActivity: MainActivity) {
         photofotoHdr = commonPref.getBoolean(
             SettingValues.Key.PHOTOFOTO_HDR,
             SettingValues.Default.PHOTOFOTO_HDR
+        )
+
+        vcamWhiteBalance = commonPref.getBoolean(
+            SettingValues.Key.VCAM_WHITE_BALANCE,
+            SettingValues.Default.VCAM_WHITE_BALANCE
         )
 
         photonLowLatency = commonPref.getBoolean(

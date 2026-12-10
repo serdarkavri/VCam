@@ -12,6 +12,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.os.Build
@@ -63,7 +64,10 @@ class NightBurst(
     private val previewExposure: Pair<Long, Int>?,
     // Fewer frames before the burst, for a quicker shot
     private val quickWarmUp: Boolean,
-    private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult) -> Unit,
+    // Vcam's own white balance from the frames instead of the camera's
+    private val ownWhiteBalance: Boolean,
+    // The frames, one frame's result, and a request carrying Vcam's white balance, if any
+    private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult, CaptureRequest?) -> Unit,
     private val onError: (Exception) -> Unit,
 ) {
     private var closed = false
@@ -358,10 +362,39 @@ class NightBurst(
                     "${SystemClock.elapsedRealtime() - burstStartedAt} ms"
         )
 
+        val whiteBalance = if (ownWhiteBalance) whiteBalanceRequest(usable, first) else null
+
         // These now belong to the receiver, so close() must not release them
         frames.removeAll(usable)
         close()
-        onShot(usable, first)
+        onShot(usable, first, whiteBalance)
+    }
+
+    // A request the engine reads its white balance from: AWB off with gains, as manual white
+    // balance in PhotonCamera. Built while the camera is still open, never sent. A failure here
+    // only costs the shot its own white balance.
+    private fun whiteBalanceRequest(
+        usable: List<PhotonEngine.Frame>,
+        first: TotalCaptureResult,
+    ): CaptureRequest? = try {
+        val frame = usable.minBy { it.timestampNs() }
+        PhotonEngine.neutralPoint(characteristics, first, frame)?.let { neutral ->
+            checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(checkNotNull(rawReader).surface)
+                set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+                set(
+                    CaptureRequest.COLOR_CORRECTION_MODE,
+                    CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX,
+                )
+                set(
+                    CaptureRequest.COLOR_CORRECTION_GAINS,
+                    RggbChannelVector(1 / neutral[0], 1f, 1f, 1 / neutral[2]),
+                )
+            }.build()
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "no white balance of our own for this shot", e)
+        null
     }
 
     private companion object {

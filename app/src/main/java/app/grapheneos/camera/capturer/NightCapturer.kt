@@ -87,6 +87,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val lowLatency: Boolean,
         // The preview's exposure time and ISO, when it is on the lens the burst uses
         val previewExposure: Pair<Long, Int>?,
+        // Vcam's own white balance from the frames
+        val ownWhiteBalance: Boolean,
     ) {
         // A low latency shot falls back to waiting for CameraX once
         var retried = false
@@ -171,6 +173,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 } else {
                     null
                 },
+                ownWhiteBalance = capturer.camConfig.vcamWhiteBalance &&
+                        capturer.camConfig.whiteBalance == CaptureRequest.CONTROL_AWB_MODE_AUTO,
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
@@ -306,8 +310,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
             // Once the low latency open has failed, back to the full warm-up
             shot.previewExposure.takeUnless { shot.retried },
             shot.lowLatency && !shot.retried,
-            onShot = { frames, result ->
-                mainExecutor.execute { onShot(shot, frames, result) }
+            shot.ownWhiteBalance,
+            onShot = { frames, result, whiteBalance ->
+                mainExecutor.execute { onShot(shot, frames, result, whiteBalance) }
             },
             onError = { mainExecutor.execute { fail(shot, it) } },
         ).apply { start(cameraManager) }
@@ -335,7 +340,12 @@ class NightCapturer(private val capturer: ImageCapturer) {
         if (activity.isStarted) capturer.camConfig.startCamera(true)
     }
 
-    private fun onShot(shot: Shot, frames: List<PhotonEngine.Frame>, result: TotalCaptureResult) {
+    private fun onShot(
+        shot: Shot,
+        frames: List<PhotonEngine.Frame>,
+        result: TotalCaptureResult,
+        whiteBalance: CaptureRequest?,
+    ) {
         if (pending !== shot || shot.saver.isCancelled) {
             frames.forEach { it.release() }
             return
@@ -349,10 +359,15 @@ class NightCapturer(private val capturer: ImageCapturer) {
         )
         // Brings the preview back while the engine works
         restartPreview()
-        process(shot, frames, result)
+        process(shot, frames, result, whiteBalance)
     }
 
-    private fun process(shot: Shot, frames: List<PhotonEngine.Frame>, result: TotalCaptureResult) {
+    private fun process(
+        shot: Shot,
+        frames: List<PhotonEngine.Frame>,
+        result: TotalCaptureResult,
+        whiteBalance: CaptureRequest?,
+    ) {
         val cacheDir = File(activity.applicationContext.cacheDir, "night")
 
         processingExecutor.execute {
@@ -363,7 +378,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 val jpeg = PhotonEngine.process(
                     PhotonEngine.Burst(
                         shot.physicalId ?: shot.cameraId, shot.characteristics, result,
-                        shot.rotationDegrees, shot.style, frames,
+                        shot.rotationDegrees, shot.style, frames, whiteBalance,
                     ),
                     File(cacheDir, "night_${System.currentTimeMillis()}"),
                 )
