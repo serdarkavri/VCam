@@ -53,6 +53,6 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 7.2 Uygulamaya dönüşte kamera bir kez kurulur (v1.5.4, arka plana geçince unbind)
 - [x] 7.3 Gece: ayrı Camera2 burst yolu (`NightBurst`, v1.5.5) S25 Ultra: basıştan önizlemeye 5.8 s (önce ~18 s); geri sayım v1.5.6
 - [ ] 7.4 Düşük ışıkta normal fotoğraf Photon motorundan
-- [~] 7.5 Beyaz dengesi seçici (sarı-yeşil ton), v1.5.8 cihaz testi bekliyor. HAL'de renk sıcaklığı/ton (CCT) modu yok, otomatik düzeltme yapılmadı
+- [~] 7.5 Beyaz dengesi seçici (sarı-yeşil ton), v1.5.8 cihazda ayar uygulanıyor, loş iç mekân testi bekliyor. HAL'de renk sıcaklığı/ton (CCT) modu yok, otomatik düzeltme yapılmadı
 - [ ] 7.6 Video kalitesi
-- [~] 7.7 Doğal işleme anahtarı (keskinleştirme/gürültü azaltma kısılır), v1.5.8 cihaz testi bekliyor
+- [~] 7.7 Doğal işleme anahtarı (keskinleştirme/gürültü azaltma kısılır), v1.5.8 cihazda ayar uygulanıyor, sabit sahne kıyası bekliyor
