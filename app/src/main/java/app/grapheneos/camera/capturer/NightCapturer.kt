@@ -153,6 +153,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
+        activity.startBurstAnimation()
         capturer.camConfig.releaseCamera()
         shootWhenReleased(shot)
     }
@@ -161,6 +162,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
     fun cancel() {
         // Not only for a pending shot: the preview may still be on its way back
         activity.cdTimer.hideRemaining()
+        activity.stopBurstAnimation()
         pending = null
         stopAwaitingRelease()
         burst?.close()
@@ -323,7 +325,10 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 mainExecutor.execute { capturer.onNightProcessingError(failure) }
             } finally {
                 frames.forEach { it.release() }
-                mainExecutor.execute { isProcessing = false }
+                mainExecutor.execute {
+                    isProcessing = false
+                    activity.stopBurstAnimation()
+                }
             }
         }
     }

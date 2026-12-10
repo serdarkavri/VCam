@@ -2,6 +2,7 @@ package app.grapheneos.camera.ui.activities
 
 import android.Manifest
 import android.animation.Animator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -12,8 +13,11 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -110,9 +114,12 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.core.view.isVisible
@@ -158,6 +165,13 @@ open class MainActivity : AppCompatActivity(),
 
     // Whether the transition still is standing in for the preview.
     private var transitionShown = false
+
+    // Set from the shutter press of a Night or PhotoFoto shot until its photo is processed: the
+    // blurred still then drifts and breathes instead of standing still, and stays up over the
+    // preview that comes back meanwhile
+    var isBurstAnimating = false
+        private set
+    private var burstAnimator: ValueAnimator? = null
 
     private lateinit var mainFrame: View
     lateinit var rootView: View
@@ -385,9 +399,77 @@ open class MainActivity : AppCompatActivity(),
         settingsIcon.visibility = View.INVISIBLE
         settingsIcon.isEnabled = false
         mainOverlay.visibility = View.VISIBLE
+        if (isBurstAnimating) animateBurst()
+    }
+
+    fun startBurstAnimation() {
+        isBurstAnimating = true
+        if (transitionShown) animateBurst()
+    }
+
+    fun stopBurstAnimation() {
+        if (!isBurstAnimating) return
+        isBurstAnimating = false
+        burstAnimator?.cancel()
+        burstAnimator = null
+        mainOverlay.scaleType = ImageView.ScaleType.CENTER_CROP
+        mainOverlay.imageMatrix = Matrix()
+        val lastFrame = lastFrame
+        if (transitionShown && lastFrame != null) {
+            setBlurBitmapCompat(mainOverlay, lastFrame)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            mainOverlay.setRenderEffect(null)
+        }
+        if (transitionShown && previewView.previewStreamState.value == StreamState.STREAMING) {
+            hidePreviewTransition()
+        }
+    }
+
+    // Zooms into the still a little and circles it inside the view, so no edge ever shows, while
+    // the blur swells and settles twice per circle
+    private fun animateBurst() {
+        if (burstAnimator != null) return
+        val still = mainOverlay.drawable ?: return
+        mainOverlay.scaleType = ImageView.ScaleType.MATRIX
+        val matrix = Matrix()
+        burstAnimator = ValueAnimator.ofFloat(0f, (2 * PI).toFloat()).apply {
+            duration = BURST_ANIMATION_MS
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { animator ->
+                val phase = animator.animatedValue as Float
+                val viewWidth = mainOverlay.width.toFloat()
+                val viewHeight = mainOverlay.height.toFloat()
+                val stillWidth = still.intrinsicWidth.toFloat()
+                val stillHeight = still.intrinsicHeight.toFloat()
+                if (viewWidth <= 0f || viewHeight <= 0f || stillWidth <= 0f || stillHeight <= 0f) {
+                    return@addUpdateListener
+                }
+                val zoom = BURST_ZOOM + BURST_ZOOM_SWING * sin(phase)
+                val scale = max(viewWidth / stillWidth, viewHeight / stillHeight) * zoom
+                val spareX = (stillWidth * scale - viewWidth) / 2
+                val spareY = (stillHeight * scale - viewHeight) / 2
+                matrix.setScale(scale, scale)
+                matrix.postTranslate(
+                    -spareX + spareX * BURST_DRIFT * sin(phase),
+                    -spareY + spareY * BURST_DRIFT * cos(phase),
+                )
+                mainOverlay.imageMatrix = matrix
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val radius = BURST_BLUR_MIN + (BURST_BLUR_MAX - BURST_BLUR_MIN) *
+                            (1 - cos(2 * phase)) / 2
+                    mainOverlay.setRenderEffect(
+                        RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+                    )
+                }
+            }
+            start()
+        }
     }
 
     private fun hidePreviewTransition() {
+        // The burst's photo is still being made; stopBurstAnimation() takes the still down
+        if (isBurstAnimating) return
         transitionShown = false
         mainOverlay.visibility = View.INVISIBLE
 
@@ -1528,6 +1610,14 @@ open class MainActivity : AppCompatActivity(),
         private const val GYRO_VIBE_WAIT_TIME = 250L
 
         private const val PREFETCH_FRESHNESS_MS = 2_000L
+
+        private const val BURST_ANIMATION_MS = 2_400L
+        private const val BURST_ZOOM = 1.10f
+        private const val BURST_ZOOM_SWING = 0.04f
+        // Of the room the zoom leaves around the view
+        private const val BURST_DRIFT = 0.8f
+        private const val BURST_BLUR_MIN = 18f
+        private const val BURST_BLUR_MAX = 48f
 
         // One preview frame at 30fps, the wait for the camera to fill the surface again.
         private const val FRAME_COPY_RETRY_DELAY_MS = 33L

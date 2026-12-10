@@ -2431,6 +2431,8 @@ class CamConfig(private val mActivity: MainActivity) {
     }
 
     fun snapPreview() {
+        // The moving still of a burst shot is the feedback; a flash would take it down
+        if (mActivity.isBurstAnimating) return
 
         if (selfIlluminate) {
 

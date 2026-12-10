@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.9.0
+
+- Gece ve PhotoFoto'da deklanşörden fotoğraf işlenene kadar vizörde hareketli bulanıklık animasyonu: donmuş kare hafifçe yakınlaşıp daire çizerek kayar, bulanıklık nefes alır gibi artıp azalır. İşleme bitince canlı önizleme açılır. Bu çekimlerde siyah deklanşör flaşı gösterilmez.
+
 ## v1.8.0
 
 - PhotoFoto'da "Enhanced dynamic range" anahtarı (ayarlar, yalnız PhotoFoto'da görünür, varsayılan kapalı): PhotonCamera'nın "Normal" bracketing'i gibi her üç kareden biri 4 kat ışık alır (sensör izin verdikçe daha uzun pozlama, yoksa daha yüksek ISO). Photon motoru gölgeleri bu karelerden alır: karanlık bölgelerde daha az gürültü, daha çok detay. Çekim biraz uzar.
