@@ -4,6 +4,7 @@ import android.Manifest
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.hardware.camera2.CaptureRequest
 import android.app.Dialog
 import android.content.Context
 import android.content.pm.PackageManager
@@ -87,6 +88,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var includeAudioSetting: View
     private var enableEISSetting: View
     private var ultraHdrSetting: View
+    private var whiteBalanceSetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
     private var selfIlluminationSetting: View
@@ -335,6 +337,29 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         includeAudioSetting = binding.includeAudioSetting
         enableEISSetting = binding.enableEisSetting
         ultraHdrSetting = binding.ultraHdrSetting
+        whiteBalanceSetting = binding.whiteBalanceSetting
+
+        // Same order as R.array.white_balance_options
+        val whiteBalanceModes = intArrayOf(
+            CaptureRequest.CONTROL_AWB_MODE_AUTO,
+            CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
+            CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT,
+            CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT,
+        )
+        binding.whiteBalanceSpinner.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    p0: AdapterView<*>?,
+                    p1: View?,
+                    position: Int,
+                    p3: Long
+                ) {
+                    camConfig.whiteBalance = whiteBalanceModes[position]
+                }
+
+                override fun onNothingSelected(p0: AdapterView<*>?) {}
+            }
         hdrVideoSetting = binding.hdrVideoSetting
         fps60Setting = binding.fps60Setting
         selfIlluminationSetting = binding.selfIlluminationSetting
@@ -547,6 +572,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             } else {
                 View.GONE
             }
+
+        whiteBalanceSetting.visibility =
+            if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE
 
         hdrVideoSetting.visibility =
             if (camConfig.isVideoMode && camConfig.isHdrVideoSupported()) {

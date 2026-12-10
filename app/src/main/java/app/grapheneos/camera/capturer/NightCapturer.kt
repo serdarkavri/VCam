@@ -171,6 +171,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
             shot.characteristics,
             shot.rawSize,
             shot.focusDistance,
+            capturer.camConfig.whiteBalance,
             BURST_FRAMES,
             onShot = { frames, result ->
                 mainExecutor.execute { onShot(shot, frames, result) }

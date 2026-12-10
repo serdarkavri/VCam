@@ -319,6 +319,37 @@
                     </LinearLayout>
 
                     <LinearLayout
+                        android:id="@+id/white_balance_setting"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/settings_dialog_menu_item_height"
+                        android:paddingVertical="@dimen/settings_dialog_menu_item_vertical"
+                        android:paddingHorizontal="@dimen/settings_dialog_menu_item_horizontal"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_height="wrap_content"
+                            android:layout_width="wrap_content"
+                            android:layout_gravity="center_vertical"
+                            android:labelFor="@+id/white_balance_spinner"
+                            android:text="@string/white_balance"/>
+
+                        <FrameLayout
+                            android:layout_height="wrap_content"
+                            android:layout_width="match_parent">
+
+                            <Spinner
+                                android:id="@+id/white_balance_spinner"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:entries="@array/white_balance_options"
+                                android:layout_gravity="end"/>
+
+                        </FrameLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
                         android:id="@+id/hdr_video_setting"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

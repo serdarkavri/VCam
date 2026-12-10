@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -23,8 +24,10 @@ import android.widget.Button
 import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
+import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
@@ -596,6 +599,30 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.ultraHdrToggle.isChecked = value
         }
+
+    // White balance preset for photos. Not saved: a preset picked for one light is wrong in the next.
+    var whiteBalance = CaptureRequest.CONTROL_AWB_MODE_AUTO
+        set(value) {
+            if (field == value) return
+            field = value
+            applyColorSettings()
+        }
+
+    // Photos only, night shots included. A vendor extension runs its own color processing.
+    val isPhotoColorAdjustable: Boolean
+        get() = !isVideoMode && !isQRMode &&
+                (currentMode.extensionMode == ExtensionMode.NONE || isPhotonNight)
+
+    // Through Camera2CameraControl because CameraX asks for automatic white balance itself, and
+    // only options set this way override that. They are kept per camera: set them after each bind.
+    private fun applyColorSettings() {
+        val camera = camera ?: return
+        val options = CaptureRequestOptions.Builder()
+        if (isPhotoColorAdjustable && whiteBalance != CaptureRequest.CONTROL_AWB_MODE_AUTO) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, whiteBalance)
+        }
+        Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(options.build())
+    }
 
     var hdrVideo: Boolean
         get() {
@@ -2239,6 +2266,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 sessionConfig
             )
             boundSessionConfig = sessionConfig
+            applyColorSettings()
         } catch (exception: RuntimeException) {
             // A vendor extension can still fail to initialize at bind time even though the
             // pre-flight probe in isExtensionUsable() passed. When one was applied, record the

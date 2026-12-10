@@ -47,6 +47,7 @@ class NightBurst(
     private val characteristics: CameraCharacteristics,
     private val rawSize: Size,
     private val focusDistance: Float?,
+    private val awbMode: Int,
     private val frameCount: Int,
     private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult) -> Unit,
     private val onError: (Exception) -> Unit,
@@ -170,6 +171,7 @@ class NightBurst(
     private fun request(camera: CameraDevice, template: Int, target: Surface) =
         camera.createCaptureRequest(template).apply {
             addTarget(target)
+            set(CaptureRequest.CONTROL_AWB_MODE, awbMode)
             set(
                 CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
                 CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON,

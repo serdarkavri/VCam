@@ -9,4 +9,12 @@
         <item>10s</item>
     </array>
 
+    <array name="white_balance_options">
+        <item>Auto</item>
+        <item>Daylight</item>
+        <item>Cloudy</item>
+        <item>Fluorescent</item>
+        <item>Incandescent</item>
+    </array>
+
 </resources>
