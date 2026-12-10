@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.16.0
+
+- Vcam Engine (Rust) ve VCam Engine+ (C++) projeden kaldırıldı: cihazdaki fotoğraflarda başarısız bulundu (kullanıcı kararı). `vcam-engine` modülü, "Vcam Engine" ve "VCam Engine+" anahtarları, "Vcam Engine test" düğmesi ve CI'daki Rust/C++ adımları gitti. Gece ve PhotoFoto yine PhotonCamera motoruyla işlenir. Ön kamerada Photon için 1/30 s poz sınırı kaldı.
+
 ## v1.15.0
 
 Cihazdaki ilk karşılaştırma çekimlerine göre: VCam Engine+ fotoğrafları vizöre ve stok kameraya göre aşırı parlak, soluk ve yumuşaktı, gece gölgeleri mora kaçıyordu; ön kamerada bulanıklık vardı.

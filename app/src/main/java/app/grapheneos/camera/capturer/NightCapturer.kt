@@ -1,6 +1,5 @@
 package app.grapheneos.camera.capturer
 
-import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -19,18 +18,13 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
-import androidxc.exifinterface.media.ExifInterface
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
-import com.vcam.engine.VcamEngine
 import com.vcam.photon.PhotonEngine
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 private const val TAG = "NightCapturer"
 // What PhotonCamera shoots by default; photo mode takes fewer in good light
@@ -44,14 +38,9 @@ private const val CAMERA_SWAP_MS = 3_000L
 private const val SHORTEST_FRAME_NS = 33_000_000L
 // Zoom ratio at which the Samsung HAL may move the preview to the telephoto lens
 private const val MAIN_LENS_MAX_ZOOM = 2.5f
-// JPEG quality of Vcam Engine photos when the photo quality setting is automatic
-private const val DEFAULT_QUALITY = 95
-// Space for the EXIF block added to an encoded photo
-private const val EXIF_ROOM = 64 * 1024
-
 /**
- * Night and PhotoFoto modes: a burst of RAW frames, merged by the PhotonCamera engine or by Vcam
- * Engine into one JPEG, which then goes through the usual [ImageSaver]. Night mode (on cameras without a vendor
+ * Night and PhotoFoto modes: a burst of RAW frames, merged by the PhotonCamera engine into one
+ * JPEG, which then goes through the usual [ImageSaver]. Night mode (on cameras without a vendor
  * night extension) uses a long shutter, PhotoFoto PhotonCamera's photo mode exposure. The burst
  * takes the camera away from CameraX for a moment, see [NightBurst].
  */
@@ -99,13 +88,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val previewExposure: Pair<Long, Int>?,
         // Vcam's own white balance from the frames
         val ownWhiteBalance: Boolean,
-        // Developed by Vcam Engine instead of PhotonCamera
-        val vcam: Boolean,
     ) {
         // A low latency shot falls back to waiting for CameraX once
         var retried = false
-        // What the viewfinder showed at the shutter press, for VCam Engine+
-        var viewfinder: IntArray? = null
     }
 
     private val activity = capturer.mActivity
@@ -127,9 +112,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
     fun capture(imageCapture: ImageCapture, saver: ImageSaver) {
         val camera = capturer.camConfig.camera ?: return
 
-        val vcam = capturer.camConfig.useVcamEngine
         val shot = try {
-            if (!vcam) PhotonEngine.init(activity)
+            PhotonEngine.init(activity)
             val logical = Camera2Interop.getCameraCharacteristics(camera.cameraInfo)
             val zoom = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
             val lens = if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
@@ -179,8 +163,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 } else {
                     BurstStyle.NIGHT
                 },
-                // Vcam Engine merges frames of one exposure only
-                !vcam && capturer.camConfig.currentMode == CameraMode.PHOTOFOTO &&
+                capturer.camConfig.currentMode == CameraMode.PHOTOFOTO &&
                         capturer.camConfig.photofotoHdr,
                 lowLatency = lowLatency,
                 previewExposure = if (
@@ -192,13 +175,12 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 },
                 ownWhiteBalance = capturer.camConfig.vcamWhiteBalance &&
                         capturer.camConfig.whiteBalance == CaptureRequest.CONTROL_AWB_MODE_AUTO,
-                vcam = vcam,
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
                 ImageCaptureException(
                     ImageCapture.ERROR_UNKNOWN,
-                    if (vcam) "Vcam Engine failed to start" else "Photon engine failed to start",
+                    "Photon engine failed to start",
                     e,
                 )
             )
@@ -213,9 +195,6 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
-        if (shot.vcam && capturer.camConfig.vcamPlusEnabled) {
-            shot.viewfinder = activity.viewfinderPixels()
-        }
         activity.startBurstAnimation()
         capturer.camConfig.releaseCamera()
         if (shot.lowLatency) {
@@ -243,9 +222,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val result = lastResult.value
         val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
-        val engine: BurstEngine<*> = if (shot.vcam) VcamBurstEngine else PhotonBurstEngine
         val plan = if (timeNs != null && iso != null) {
-            engine.plan(
+            PhotonBurstEngine.plan(
                 shot.style, shot.characteristics, shot.zoom, timeNs, iso, BURST_FRAMES, shot.bracketing,
             )
         } else {
@@ -322,12 +300,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
     }
 
     private fun shoot(shot: Shot) {
-        burst = if (shot.vcam) {
-            burstOf(shot, VcamBurstEngine) { frames, result, _ -> developVcam(shot, frames, result) }
-        } else {
-            burstOf(shot, PhotonBurstEngine) { frames, result, whiteBalance ->
-                processPhoton(shot, frames, result, whiteBalance)
-            }
+        burst = burstOf(shot, PhotonBurstEngine) { frames, result, whiteBalance ->
+            processPhoton(shot, frames, result, whiteBalance)
         }.apply { start(cameraManager) }
     }
 
@@ -350,8 +324,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
         // Once the low latency open has failed, back to the full warm-up
         shot.previewExposure.takeUnless { shot.retried },
         shot.lowLatency && !shot.retried,
-        // Vcam Engine estimates the light itself, PhotonCamera reads it from a request
-        shot.ownWhiteBalance && !shot.vcam,
+        shot.ownWhiteBalance,
         onShot = { frames, result, whiteBalance ->
             mainExecutor.execute {
                 onShot(shot, engine, frames) { process(frames, result, whiteBalance) }
@@ -423,69 +396,6 @@ class NightCapturer(private val capturer: ImageCapturer) {
             jpeg.delete()
             shot.saver.saveRenderedJpeg(bytes)
         }
-    }
-
-    private fun developVcam(shot: Shot, frames: List<VcamFrame>, result: TotalCaptureResult) {
-        val quality = capturer.camConfig.photoQuality.takeIf { it in 1..100 } ?: DEFAULT_QUALITY
-        runProcessing({ frames.forEach(VcamBurstEngine::release) }) {
-            val burst = VcamDevelop.burst(
-                shot.characteristics, result, frames, shot.rotationDegrees, shot.style,
-                shot.ownWhiteBalance,
-            )
-            // Both on: Engine+ it is
-            burst.plus = capturer.camConfig.vcamPlusEnabled
-            burst.viewfinder = shot.viewfinder
-            val engine = if (burst.plus) "VCam Engine+" else "Vcam Engine"
-            val bitmap = Bitmap.createBitmap(
-                burst.outputWidth(), burst.outputHeight(), Bitmap.Config.ARGB_8888,
-            )
-            try {
-                frames.forEach(VcamBurstEngine::handOver)
-                val report = VcamEngine.process(burst, bitmap)
-                Log.d(TAG, "$engine: $report")
-                val jpeg = ByteArrayOutputStream().use { out ->
-                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
-                        "Unable to encode the photo"
-                    }
-                    out.toByteArray()
-                }
-                val software = "$engine ${VcamEngine.version()}"
-                shot.saver.saveRenderedJpeg(withExif(jpeg, shot, frames.first(), software, report))
-            } finally {
-                bitmap.recycle()
-            }
-        }
-    }
-
-    // What PhotonCamera's JPEGs carry: the burst's exposure, the lens and what the engine did
-    private fun withExif(
-        jpeg: ByteArray,
-        shot: Shot,
-        frame: VcamFrame,
-        software: String,
-        report: String,
-    ): ByteArray = try {
-        val exif = ExifInterface(ByteArrayInputStream(jpeg))
-        val characteristics = shot.characteristics
-        exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
-        exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
-        exif.setAttribute(ExifInterface.TAG_SOFTWARE, software)
-        exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, report)
-        exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, (frame.exposureTimeNs / 1e9).toString())
-        exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, frame.iso.toString())
-        characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()?.let {
-            exif.setAttribute(ExifInterface.TAG_F_NUMBER, it.toString())
-        }
-        characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()?.let {
-            exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 1000).roundToInt()}/1000")
-        }
-        ByteArrayOutputStream(jpeg.size + EXIF_ROOM).use { out ->
-            exif.saveAttributes(ByteArrayInputStream(jpeg), out)
-            out.toByteArray()
-        }
-    } catch (e: Exception) {
-        Log.w(TAG, "saving the Vcam Engine photo without its EXIF", e)
-        jpeg
     }
 
     // One engine run on the processing thread; [release] frees the frames whatever happens

@@ -118,7 +118,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.core.graphics.scale
@@ -492,20 +491,6 @@ open class MainActivity : AppCompatActivity(),
             return
         }
         lastFrame = previewView.bitmap
-    }
-
-    // A small copy of the frame [updateLastFrame] took, for an engine to match the photo to
-    fun viewfinderPixels(): IntArray? {
-        val frame = lastFrame ?: return null
-        if (frame.width <= 0 || frame.height <= 0) return null
-        val shrink = min(1f, VIEWFINDER_SIDE.toFloat() / max(frame.width, frame.height))
-        val small = frame.scale(
-            max(1, (frame.width * shrink).toInt()), max(1, (frame.height * shrink).toInt()),
-        )
-        val pixels = IntArray(small.width * small.height)
-        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
-        if (small !== frame) small.recycle()
-        return pixels
     }
 
     // Starts a copy of the preview for [updateLastFrame] to pick up. previewView.bitmap blocks the
@@ -1637,8 +1622,6 @@ open class MainActivity : AppCompatActivity(),
         // One preview frame at 30fps, the wait for the camera to fill the surface again.
         private const val FRAME_COPY_RETRY_DELAY_MS = 33L
         private const val FRAME_COPY_RETRIES = 3
-        // Longest side of the viewfinder copy an engine matches its photo to
-        private const val VIEWFINDER_SIDE = 320
     }
 
     override fun onDown(e: MotionEvent): Boolean {

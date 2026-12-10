@@ -29,7 +29,6 @@ import app.grapheneos.camera.databinding.MoreSettingsBinding
 import app.grapheneos.camera.util.storageLocationToUiString
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
-import com.vcam.engine.VcamEngine
 import com.vcam.photon.PhotonEngine
 import kotlin.concurrent.thread
 
@@ -95,7 +94,6 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         // The engine writes its own preferences, which a lock screen session must not do.
         binding.photonSelfTest.visibility = if (showStorageSettings) View.VISIBLE else View.GONE
         binding.photonSelfTest.setOnClickListener { runPhotonSelfTest() }
-        binding.vcamEngineSelfTest.setOnClickListener { runVcamEngineSelfTest() }
 
         // Restarting the app from the lock screen would leave the secure session
         binding.engineSettings.visibility = if (showStorageSettings) View.VISIBLE else View.GONE
@@ -108,19 +106,6 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
             )
         }
         binding.photonEngineSetting.setOnClickListener { photonEngineSwitch.performClick() }
-        val vcamEngineSwitch = binding.vcamEngineSwitch
-        vcamEngineSwitch.isChecked = camConfig.vcamEngineEnabled
-        vcamEngineSwitch.setOnClickListener {
-            confirmEngineSwitch(vcamEngineSwitch, CamConfig.SettingValues.Key.VCAM_ENGINE)
-        }
-        binding.vcamEngineSetting.setOnClickListener { vcamEngineSwitch.performClick() }
-        val vcamPlusSwitch = binding.vcamPlusSwitch
-        vcamPlusSwitch.isChecked = camConfig.vcamPlusEnabled
-        vcamPlusSwitch.setOnClickListener {
-            confirmEngineSwitch(vcamPlusSwitch, CamConfig.SettingValues.Key.VCAM_ENGINE_PLUS)
-        }
-        binding.vcamPlusSetting.setOnClickListener { vcamPlusSwitch.performClick() }
-
         val sIAPToggle = binding.saveImageAsPreviewToggle
 
         sIAPToggle.isChecked = camConfig.saveImageAsPreviewed
@@ -388,28 +373,6 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
                 button.setText(R.string.photon_self_test)
                 MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.photon_self_test)
-                    .setMessage(report)
-                    .setPositiveButton(R.string.ok, null)
-                    .show()
-            }
-        }
-    }
-
-    private fun runVcamEngineSelfTest() {
-        val button = binding.vcamEngineSelfTest
-        button.isEnabled = false
-        button.setText(R.string.photon_self_test_running)
-
-        thread {
-            val report = runCatching { VcamEngine.selfTest() }
-                .getOrElse { it.stackTraceToString().take(1500) }
-
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                button.isEnabled = true
-                button.setText(R.string.vcam_engine_self_test)
-                MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.vcam_engine_self_test)
                     .setMessage(report)
                     .setPositiveButton(R.string.ok, null)
                     .show()

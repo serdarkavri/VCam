@@ -37,8 +37,6 @@ jobs:
             echo "uploadKeyAlias=$KEY_ALIAS"
             echo "uploadKeyPassword=$KEY_PASSWORD"
           } > keystore.properties
-      - name: Set up Rust for Vcam Engine
-        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - name: Build signed release APK
         run: ./gradlew :app:assembleRelease --no-daemon
       - name: Verify signature

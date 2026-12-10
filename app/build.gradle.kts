@@ -97,7 +97,6 @@ android {
 
 dependencies {
     implementation(project(":photon-core"))
-    implementation(project(":vcam-engine"))
 
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
