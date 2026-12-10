@@ -3,11 +3,17 @@ package com.vcam.photon;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.params.BlackLevelPattern;
+import android.hardware.camera2.params.Face;
+import android.util.Log;
 
 import androidx.annotation.WorkerThread;
 import androidx.preference.PreferenceManager;
 
+import com.particlesdevs.photoncamera.processing.ImageFrame;
 import com.particlesdevs.photoncamera.processing.parameters.ExposureIndex;
 import com.particlesdevs.photoncamera.ui.settings.custompreferences.TunablePngPreference;
 
@@ -15,68 +21,61 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 
 /**
  * VcamPlus: the PhotonCamera engine with a quicker burst and a look of its own. The merge and the
- * rendering are Photon's. What differs is how long a burst takes, the colour lookup table the
- * rendering ends with and, on the front camera, the local contrast. Each camera side has its own
- * profile.
+ * rendering are Photon's. What differs is how long a burst takes, and the colour lookup table the
+ * rendering ends with. Each camera side has its own, and a selfie with the face in shade gets one
+ * that lifts it.
  */
 public final class VcamPlus {
+    private static final String TAG = "VcamPlus";
     // The preference Photon reads its lookup table from, and what VcamPlus's tables start with
     private static final String LOOK_KEY = "pref_tunable_initial_postlut";
     private static final String LOOK_PREFIX = "vcamplus_";
     // Part of the file name: raise it when a curve or a colour constant changes
-    private static final int LOOK_VERSION = 3;
+    private static final int LOOK_VERSION = 4;
     // Photon's tiled table: 8 x 8 tiles of 64 x 64, one tile per blue level
     private static final int TILES = 8;
     private static final int LEVELS = 64;
 
     // Output brightness for input brightness. Measured on the S25 Ultra, Photon's photos against
-    // the stock camera's of the same scene. The front camera's blacks stop a little above zero, so
-    // that the weave of black cloth stays readable. The rear camera goes only half of the way.
-    private static final int[] FRONT_TONE_IN = {0, 16, 32, 48, 72, 112, 144, 176, 200, 232, 255};
-    private static final int[] FRONT_TONE_OUT = {0, 10, 21, 34, 61, 98, 127, 163, 193, 236, 255};
+    // the stock camera's of the same scenes: Photon is a little brighter, in the shadows most. The
+    // rear camera goes only half of the way.
+    private static final int[] FRONT_TONE_IN = {0, 16, 44, 80, 136, 176, 200, 232, 255};
+    private static final int[] FRONT_TONE_OUT = {0, 8, 36, 70, 126, 167, 193, 233, 255};
     private static final int[] REAR_TONE_IN = {0, 40, 72, 112, 160, 210, 255};
     private static final int[] REAR_TONE_OUT = {0, 31, 63, 106, 157, 210, 255};
-    // Front camera only: Photon's whites lean to green and its skin to a cool pink
-    private static final float FRONT_RED = 1.022f;
-    private static final float FRONT_BLUE = 0.97f;
-    // Less blue again in the oranges of skin, in full from this much more red than green
-    private static final float FRONT_SKIN_BLUE = 0.975f;
-    private static final float SKIN_FROM = 0.2f;
-    // The warming above is for lit colours: none below the first brightness, all above the second
-    private static final float LIT_FROM = 0.25f;
-    private static final float LIT_UP_TO = 0.55f;
-    // Skin by hue in degrees and by saturation, fading in and out between the pairs of values
-    private static final float[] SKIN_HUES = {2, 12, 38, 52};
-    private static final float SKIN_VIVIDNESS_FROM = 0.10f;
-    private static final float SKIN_VIVIDNESS_UP_TO = 0.22f;
-    // Shadowed skin turns olive: a little more red and blue move it towards peach
-    private static final float SHADOWED_SKIN_RED = 1.03f;
-    private static final float SHADOWED_SKIN_BLUE = 1.08f;
-    // Lips and other soft reds, not strong ones such as red cloth: less colour, and less blue
-    private static final float[] LIP_HUES = {-30, -8, 6, 16};
-    private static final float[] LIP_VIVIDNESS = {0.30f, 0.45f, 0.65f, 0.80f};
-    private static final float LIP_SATURATION = 0.73f;
-    private static final float LIP_BLUE = 0.93f;
-    private static final float FRONT_SATURATION = 0.92f;
+    // Front camera colour. Photon's differs from the stock camera's in a different direction from
+    // one light to the next, so only little is changed.
+    private static final float FRONT_BLUE = 0.985f;
+    private static final float FRONT_SATURATION = 0.93f;
     // Strong colours keep nearly all of theirs
-    private static final float FRONT_VIVID_SATURATION = 0.97f;
+    private static final float FRONT_VIVID_SATURATION = 0.98f;
     private static final float MUTED_UP_TO = 0.45f;
     private static final float VIVID_FROM = 0.80f;
-    // Black cloth comes out greenish: colour fades below this brightness, except in skin
+    // Black cloth comes out greenish: greens fade below this brightness
     private static final float SHADOWS_BELOW = 0.30f;
-    private static final float SHADOW_SATURATION = 0.2f;
-    // Bright skin and window light lose colour gradually towards white
+    private static final float SHADOW_SATURATION = 0.4f;
+    // Bright skin and window light lose a little colour towards white
     private static final float HIGHLIGHTS_FROM = 0.72f;
-    private static final float HIGHLIGHT_SATURATION = 0.65f;
-    // Photon's local Laplacian filter on the front camera: more of the contrast of face contours
-    // and folds of cloth, and less flattening of large differences. Photon's own are 0.2, 0, 0.
-    private static final String[][] FRONT_LOCAL_CONTRAST = {
-            {"pref_tunable_locallaplacian2_detail", "0.3"},
-            {"pref_tunable_locallaplacian2_highlights", "0.5"},
-            {"pref_tunable_locallaplacian2_shadows", "0.5"},
+    private static final float HIGHLIGHT_SATURATION = 0.8f;
+    // A selfie's face is lifted when the light on it is below these shares of the frame's, one
+    // strength for each: the gamma that raises the dark and middle tones
+    private static final float[] FACE_SHADED_BELOW = {0.90f, 0.65f, 0.45f};
+    private static final float[] FACE_LIFT_GAMMA = {0.88f, 0.76f, 0.65f};
+    // The lift comes in over the blacks and goes again before the highlights
+    private static final float LIFT_FULL_FROM = 0.25f;
+    private static final float LIFT_FADES_FROM = 0.45f;
+    private static final float LIFT_ENDS_AT = 0.85f;
+    // Written by versions 1.17 and 1.18: they deepened the shade on a face lit from behind
+    private static final String[] OLD_LOCAL_CONTRAST = {
+            "pref_tunable_locallaplacian2_detail",
+            "pref_tunable_locallaplacian2_highlights",
+            "pref_tunable_locallaplacian2_shadows",
     };
 
     private static final int NIGHT_FRAMES = 12;
@@ -121,7 +120,7 @@ public final class VcamPlus {
         for (boolean front : new boolean[]{true, false}) {
             report.append('\n').append(front ? "Front colours: " : "Rear colours: ");
             try {
-                report.append(writeLook(context, front)).append(" OK");
+                report.append(writeLook(context, front, 0)).append(" OK");
             } catch (IOException e) {
                 report.append(e.getMessage());
             }
@@ -130,12 +129,10 @@ public final class VcamPlus {
     }
 
     /**
-     * Sets up the next rendering for the camera side: VcamPlus's lookup table, if one is named,
-     * and its local contrast. Anything an earlier VcamPlus shot set and this one does not is
-     * removed, which leaves Photon's own.
+     * Sets the lookup table of the next rendering: VcamPlus's, if one is named, or Photon's own.
      */
     @WorkerThread
-    static void select(Context context, String look, boolean front) {
+    static void select(Context context, String look) {
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
         SharedPreferences.Editor editor = preferences.edit();
         if (look != null) {
@@ -143,20 +140,84 @@ public final class VcamPlus {
         } else if (preferences.getString(LOOK_KEY, "").startsWith(LOOK_PREFIX)) {
             editor.remove(LOOK_KEY);
         }
-        for (String[] setting : FRONT_LOCAL_CONTRAST) {
-            if (look != null && front) {
-                editor.putString(setting[0], setting[1]);
-            } else {
-                editor.remove(setting[0]);
+        for (String key : OLD_LOCAL_CONTRAST) editor.remove(key);
+        editor.commit();
+    }
+
+    /**
+     * How much the face of a selfie wants lifting, 0 to the number of strengths: the light on the
+     * middle of the largest face the camera found against the light of the frame, on one RAW
+     * frame. 0 also when no face was found.
+     */
+    @WorkerThread
+    static int faceLift(CameraCharacteristics characteristics, CaptureResult result,
+                        ImageFrame image) {
+        Face[] faces = result.get(CaptureResult.STATISTICS_FACES);
+        Rect active = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        BlackLevelPattern pattern =
+                characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN);
+        if (faces == null || faces.length == 0 || active == null || pattern == null
+                || image.buffer == null || image.packedBits > 0 || image.binned) {
+            Log.d(TAG, "no face to light");
+            return 0;
+        }
+        Rect face = faces[0].getBounds();
+        for (Face other : faces) {
+            Rect bounds = other.getBounds();
+            if ((long) bounds.width() * bounds.height() > (long) face.width() * face.height()) {
+                face = bounds;
             }
         }
-        editor.commit();
+        // The middle of the face, without hair and background. A zoomed frame was cropped from
+        // the centre of the sensor.
+        Rect middle = new Rect(face);
+        middle.inset(face.width() / 6, face.height() / 6);
+        middle.offset(-(active.width() - image.width) / 2, -(active.height() - image.height) / 2);
+        if (!middle.intersect(0, 0, image.width, image.height)) return 0;
+        Rect frame = new Rect(image.width / 10, image.height / 10,
+                image.width - image.width / 10, image.height - image.height / 10);
+
+        ByteBuffer bytes = image.buffer.duplicate().order(ByteOrder.nativeOrder());
+        ((java.nio.Buffer) bytes).rewind();
+        ShortBuffer pixels = bytes.asShortBuffer();
+        if (pixels.capacity() < image.width * image.height) return 0;
+        float black = 0;
+        for (int i = 0; i < 4; i++) black += pattern.getOffsetForIndex(i % 2, i / 2) / 4f;
+        double around = light(pixels, image.width, frame, black);
+        if (around <= 0) return 0;
+        double share = light(pixels, image.width, middle, black) / around;
+
+        int lift = 0;
+        while (lift < FACE_SHADED_BELOW.length && share < FACE_SHADED_BELOW[lift]) lift++;
+        Log.d(TAG, "light on the face " + share + " of the frame's, lift " + lift);
+        return lift;
+    }
+
+    // Mean of the colour filter quads of a part of a RAW frame, black level removed
+    private static double light(ShortBuffer pixels, int width, Rect part, float black) {
+        // About 10 000 quads, on even rows and columns so the colour filter stays in step
+        int step = Math.max(2,
+                (int) Math.sqrt((double) part.width() * part.height() / 4 / 10_000) * 2);
+        double sum = 0;
+        int count = 0;
+        for (int y = part.top & ~1; y + 1 < part.bottom; y += step) {
+            for (int x = part.left & ~1; x + 1 < part.right; x += step) {
+                sum += (pixels.get(y * width + x) & 0xFFFF)
+                        + (pixels.get(y * width + x + 1) & 0xFFFF)
+                        + (pixels.get((y + 1) * width + x) & 0xFFFF)
+                        + (pixels.get((y + 1) * width + x + 1) & 0xFFFF);
+                count++;
+            }
+        }
+        return count > 0 ? Math.max(0, sum / count / 4 - black) : 0;
     }
 
     /** Writes the lookup table of the front or the rear camera once and returns its file name. */
     @WorkerThread
-    static synchronized String writeLook(Context context, boolean front) throws IOException {
-        String name = LOOK_PREFIX + (front ? "front" : "rear") + "_v" + LOOK_VERSION + ".png";
+    static synchronized String writeLook(Context context, boolean front, int lift)
+            throws IOException {
+        String name = LOOK_PREFIX + (front ? "front" : "rear") + "_v" + LOOK_VERSION
+                + (lift > 0 ? "_lift" + lift : "") + ".png";
         File directory = TunablePngPreference.getPngsDir(context);
         File file = new File(directory, name);
         if (file.isFile()) return name;
@@ -174,7 +235,7 @@ public final class VcamPlus {
                     rgb[0] = red / (LEVELS - 1f);
                     rgb[1] = green / (LEVELS - 1f);
                     rgb[2] = blue / (LEVELS - 1f);
-                    look(front, rgb);
+                    look(front, lift, rgb);
                     pixels[row + red] = 0xFF000000 | to8Bit(rgb[0]) << 16 | to8Bit(rgb[1]) << 8
                             | to8Bit(rgb[2]);
                 }
@@ -196,14 +257,15 @@ public final class VcamPlus {
     }
 
     // One colour of the table, in place: gamma encoded sRGB, 0 to 1
-    private static void look(boolean front, float[] rgb) {
+    private static void look(boolean front, int lift, float[] rgb) {
         float luma = luma(rgb);
         if (luma <= 0) return;
         if (front) frontColour(rgb, luma);
 
+        float lifted = lift > 0 ? lift(FACE_LIFT_GAMMA[lift - 1], luma) : luma;
         float toned = front
-                ? tone(FRONT_TONE_IN, FRONT_TONE_OUT, luma)
-                : tone(REAR_TONE_IN, REAR_TONE_OUT, luma);
+                ? tone(FRONT_TONE_IN, FRONT_TONE_OUT, lifted)
+                : tone(REAR_TONE_IN, REAR_TONE_OUT, lifted);
         scale(rgb, toned / luma);
 
         // A channel past white pulls the colour towards grey instead of changing its hue
@@ -216,53 +278,32 @@ public final class VcamPlus {
 
     // Hue and saturation of one colour of the front camera. Its brightness stays.
     private static void frontColour(float[] rgb, float luma) {
-        float highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
-        float lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
-        float vividness = (highest - lowest) / highest;
-        // Skin and lips are among the colours with red as their strongest channel
-        float skin = 0;
-        float lips = 0;
-        if (rgb[0] == highest && highest > lowest) {
-            float hue = 60 * (rgb[1] - rgb[2]) / (highest - lowest);
-            skin = within(SKIN_HUES, hue)
-                    * smooth(SKIN_VIVIDNESS_FROM, SKIN_VIVIDNESS_UP_TO, vividness);
-            lips = within(LIP_HUES, hue) * within(LIP_VIVIDNESS, vividness);
-        }
-        float lit = smooth(LIT_FROM, LIT_UP_TO, luma);
-
-        rgb[0] *= 1 + (FRONT_RED - 1) * lit;
-        rgb[2] *= 1 + (FRONT_BLUE - 1) * lit;
-        if (rgb[0] > rgb[1] && rgb[1] >= rgb[2]) {
-            float orange = Math.min(1, (rgb[0] - rgb[1]) / rgb[0] / SKIN_FROM);
-            rgb[2] *= 1 - (1 - FRONT_SKIN_BLUE) * orange * lit;
-        }
-        float shadowedSkin = skin * (1 - lit);
-        rgb[0] *= 1 + (SHADOWED_SKIN_RED - 1) * shadowedSkin;
-        rgb[2] *= 1 + (SHADOWED_SKIN_BLUE - 1) * shadowedSkin;
-        rgb[2] *= 1 - (1 - LIP_BLUE) * lips;
+        rgb[2] *= FRONT_BLUE;
         scale(rgb, luma / luma(rgb));
 
-        highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
-        lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
+        float highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
+        float lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
         float vivid = ((highest - lowest) / highest - MUTED_UP_TO) / (VIVID_FROM - MUTED_UP_TO);
         float saturation = FRONT_SATURATION + (FRONT_VIVID_SATURATION - FRONT_SATURATION)
                 * Math.max(0, Math.min(1, vivid));
-        saturation *= 1 - (1 - LIP_SATURATION) * lips;
-        float shadow = (1 - SHADOW_SATURATION) * Math.max(0, 1 - luma / SHADOWS_BELOW);
-        saturation *= 1 - shadow * (1 - skin);
+        float green = smooth(-0.04f, 0.04f, (rgb[1] - rgb[0]) / highest);
+        float shadow = Math.max(0, 1 - luma / SHADOWS_BELOW);
+        saturation *= 1 - (1 - SHADOW_SATURATION) * shadow * green;
         saturation *= 1 - (1 - HIGHLIGHT_SATURATION) * smooth(HIGHLIGHTS_FROM, 1, luma);
         for (int i = 0; i < 3; i++) rgb[i] = luma + saturation * (rgb[i] - luma);
+    }
+
+    // Dark and middle tones raised by the gamma, black and the highlights left as they are
+    private static float lift(float gamma, float luma) {
+        float weight = smooth(0, LIFT_FULL_FROM, luma)
+                * (1 - smooth(LIFT_FADES_FROM, LIFT_ENDS_AT, luma));
+        return luma + weight * ((float) Math.pow(luma, gamma) - luma);
     }
 
     // 0 up to the first value, 1 from the second, a smooth step between them
     private static float smooth(float from, float to, float value) {
         float t = Math.max(0, Math.min(1, (value - from) / (to - from)));
         return t * t * (3 - 2 * t);
-    }
-
-    // 1 between the middle two values, falling to 0 at the outer ones
-    private static float within(float[] edges, float value) {
-        return smooth(edges[0], edges[1], value) * (1 - smooth(edges[2], edges[3], value));
     }
 
     // The curve through the points, straight between them

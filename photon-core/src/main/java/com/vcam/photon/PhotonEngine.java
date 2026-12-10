@@ -465,12 +465,18 @@ public final class PhotonEngine {
             FrameNumberSelector.frameCount = burst.frames.size();
             FrameNumberSelector.throwCount = 0;
 
-            // VcamPlus's look and local contrast for this camera side, or Photon's own
+            // VcamPlus's look for this camera side, which lifts a selfie's face out of shade,
+            // or Photon's own
             Context context = PhotonCamera.getAppContext();
             Integer facing = burst.characteristics.get(CameraCharacteristics.LENS_FACING);
             boolean front = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
-            VcamPlus.select(context,
-                    burst.vcamPlus ? VcamPlus.writeLook(context, front) : null, front);
+            String look = null;
+            if (burst.vcamPlus) {
+                int lift = front ? VcamPlus.faceLift(burst.characteristics, burst.result,
+                        burst.frames.get(0).image) : 0;
+                look = VcamPlus.writeLook(context, front, lift);
+            }
+            VcamPlus.select(context, look);
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
             HashMap<Long, Double> exposures = new HashMap<>();

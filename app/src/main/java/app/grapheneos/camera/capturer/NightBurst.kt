@@ -210,6 +210,16 @@ class NightBurst<F>(
                 CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
                 CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON,
             )
+            // Faces, where the camera can find them: VcamPlus looks at the light on them
+            val faceModes = characteristics.get(
+                CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES
+            )
+            if (faceModes?.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE) == true) {
+                set(
+                    CaptureRequest.STATISTICS_FACE_DETECT_MODE,
+                    CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE,
+                )
+            }
             // Where the preview was focused, tap to focus included: no hunting in the dark
             if (focusDistance != null) {
                 set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
