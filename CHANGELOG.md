@@ -5,6 +5,8 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 ## v1.7.0
 
 - PhotoFoto ön kamera: fotoğraf "Save image as previewed" ayarına göre aynalanır. Önceden Photon motoru aynalıyor, Vcam bir kez daha çeviriyordu; sonuç aynasız çıkıyordu.
+- PhotoFoto yakınlaştırma (arka kamera): 3x ve 5x'te kare doğrudan o telefoto lensten çekilir, ultra genişte (0.6x) ultra geniş lensten. Ara oranlar (ör. 2x, 10x) en yakın kısa lensin RAW karesinden ortası kırpılarak yapılır. 1x eskisi gibi. Ön kamerada yakınlaştırma kırpmadır.
+- PhotoFoto pozlama süresi sınırı yakınlaştırmayı ve optik sabitlemeyi hesaba katar: uzun odakta titreme bulanıklığı azalır.
 
 ## v1.6.0
 

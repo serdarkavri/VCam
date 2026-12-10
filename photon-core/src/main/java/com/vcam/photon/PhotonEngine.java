@@ -15,6 +15,7 @@ import com.particlesdevs.photoncamera.api.ParseExif;
 import com.particlesdevs.photoncamera.api.Settings;
 import com.particlesdevs.photoncamera.app.PhotonCamera;
 import com.particlesdevs.photoncamera.capture.CaptureController;
+import com.particlesdevs.photoncamera.capture.ZoomController;
 import com.particlesdevs.photoncamera.processing.ImageFrame;
 import com.particlesdevs.photoncamera.processing.ProcessingEventsListener;
 import com.particlesdevs.photoncamera.processing.encoder.ImageFormatConfig;
@@ -129,7 +130,7 @@ public final class PhotonEngine {
      * that the sensor collects the light instead of amplifying a short shot; photo stays short
      * enough for a moving hand and takes fewer frames in good light.
      */
-    public static Plan plan(Style style, CameraCharacteristics characteristics,
+    public static Plan plan(Style style, CameraCharacteristics characteristics, float zoom,
                             long meteredTimeNs, int meteredIso, int maxFrames) {
         Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> isos = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
@@ -151,7 +152,7 @@ public final class PhotonEngine {
             pair.capExposurePreservingEnergy(NIGHT_LONGEST_NS);
         } else {
             // A longer lens shakes more: the reciprocal rule from a 24 mm baseline
-            double scale = Math.min(focalScale(characteristics), 1.0);
+            double scale = Math.min(focalScale(characteristics, zoom), 1.0);
             long longest = (long) (PHOTO_LONGEST_NS * scale);
             long rampStart = Math.min((long) (PHOTO_RAMP_START_NS * scale), longest);
             pair.applyShutterPriorityCurve(rampStart, longest, SHUTTER_RAMP_STOPS);
@@ -168,12 +169,25 @@ public final class PhotonEngine {
         return Math.min(Math.max((int) frames, Math.min(8, maxFrames)), maxFrames);
     }
 
-    private static double focalScale(CameraCharacteristics characteristics) {
+    // IsoExpoSelector.getDynamicScalingFactor, zoom included. Photon then scales it by how
+    // steady the hand is, read from its gyro (0.25x to 4x); without the gyro, Vcam credits
+    // optical stabilization with a fixed 2x instead.
+    private static double focalScale(CameraCharacteristics characteristics, float zoom) {
         float[] focalLengths = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
         SizeF sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
         if (focalLengths == null || focalLengths.length == 0 || sensor == null) return 1.0;
-        double focal35mm = 36.0 / sensor.getWidth() * focalLengths[0];
-        return 24.0 / Math.max(focal35mm, 10.0);
+        double focal35mm = 36.0 / sensor.getWidth() * focalLengths[0] * Math.max(zoom, 1f);
+        double scale = 24.0 / Math.max(focal35mm, 10.0);
+        int[] stabilization = characteristics.get(
+                CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+        boolean stabilized = false;
+        if (stabilization != null) {
+            for (int mode : stabilization) {
+                if (mode == CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) stabilized = true;
+            }
+        }
+        if (stabilized) scale *= 2.0;
+        return Math.max(0.2, Math.min(scale, 2.5));
     }
 
     /** Loads settings and device profiles and starts compiling the Vulkan pipelines. */
@@ -204,15 +218,33 @@ public final class PhotonEngine {
         return report.toString();
     }
 
-    /** Copies a RAW_SENSOR plane. {@link #init} must have run. */
+    /**
+     * Copies a RAW_SENSOR plane, or the middle 1/zoom of it for a digital zoom, the way
+     * PhotonCamera crops a zoomed frame. {@link #init} must have run.
+     */
     @WorkerThread
     public static Frame copyFrame(CameraCharacteristics characteristics, ByteBuffer plane,
-                                  int width, int height, int rowStride, long timestampNs) {
-        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
-        ImageFrame image = new ImageFrame(plane, ImageFormat.RAW_SENSOR, width, rowStride, 0,
-                rowStride * height, cfa != null ? cfa : -1, false);
-        image.width = width;
-        image.height = height;
+                                  int width, int height, int rowStride, long timestampNs,
+                                  float zoom) {
+        Integer cfaValue = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+        int cfa = cfaValue != null ? cfaValue : -1;
+        ImageFrame image;
+        if (zoom > 1.01f) {
+            // Even, as ZoomController.computeCropValues: an odd edge shifts the colour filter
+            int cropWidth = (int) (width / zoom) & ~1;
+            int cropHeight = (int) (height / zoom) & ~1;
+            ZoomController.CropRegion crop = new ZoomController.CropRegion(
+                    (width - cropWidth) / 2 & ~1, (height - cropHeight) / 2 & ~1,
+                    cropWidth, cropHeight, width, height);
+            image = ImageFrame.fromCrop(plane, ImageFormat.RAW_SENSOR, width, height, rowStride, 2,
+                    crop, false, cfa);
+            if (image == null) throw new IllegalStateException("No memory for a RAW frame");
+        } else {
+            image = new ImageFrame(plane, ImageFormat.RAW_SENSOR, width, rowStride, 0,
+                    rowStride * height, cfa, false);
+            image.width = width;
+            image.height = height;
+        }
         image.timestamp = timestampNs;
         return new Frame(image);
     }

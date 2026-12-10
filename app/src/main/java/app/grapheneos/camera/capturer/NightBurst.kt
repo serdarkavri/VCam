@@ -14,6 +14,7 @@ import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -45,8 +46,12 @@ private const val TIMEOUT_MS = 15_000L
  */
 class NightBurst(
     private val cameraId: String,
+    // A lens of a logical camera to stream from; [characteristics] are then that lens's own
+    private val physicalId: String?,
     private val characteristics: CameraCharacteristics,
     private val rawSize: Size,
+    // Digital zoom on top of the lens, cropped from every frame
+    private val zoom: Float,
     private val focusDistance: Float?,
     private val awbMode: Int,
     private val style: PhotonEngine.Style,
@@ -144,6 +149,7 @@ class NightBurst(
 
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(session: CameraCaptureSession) = guard {
+                Log.d(TAG, "lens ${physicalId ?: cameraId}, raw $rawSize, zoom $zoom")
                 val request = request(camera, CameraDevice.TEMPLATE_PREVIEW, warmUp.surface)
                 session.setRepeatingRequest(request.build(), warmUpCallback, handler)
             }
@@ -155,11 +161,21 @@ class NightBurst(
         camera.createCaptureSession(
             SessionConfiguration(
                 SessionConfiguration.SESSION_REGULAR,
-                listOf(OutputConfiguration(warmUp.surface), OutputConfiguration(raw.surface)),
+                listOf(output(warmUp.surface), output(raw.surface)),
                 { handler.post(it) },
                 callback,
             )
         )
+    }
+
+    private fun output(surface: Surface) = OutputConfiguration(surface).apply {
+        if (physicalId != null) setPhysicalCameraId(physicalId)
+    }
+
+    // Frames of one lens of a logical camera are described by that lens's own result
+    private fun lensResult(result: TotalCaptureResult): TotalCaptureResult {
+        if (physicalId == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return result
+        return result.physicalCameraTotalResults[physicalId] ?: result
     }
 
     private fun warmUpSize(): Size {
@@ -194,6 +210,7 @@ class NightBurst(
         ) = guard {
             if (burstStartedAt != 0L) return@guard
             warmUpFrames++
+            // 3A runs on the logical camera, the lens reports its own exposure
             if (warmUpFrames >= WARM_UP_MAX_FRAMES ||
                 warmUpFrames >= WARM_UP_MIN_FRAMES && hasSettled(result)
             ) {
@@ -211,13 +228,18 @@ class NightBurst(
                 focus != CameraMetadata.CONTROL_AF_STATE_PASSIVE_SCAN
     }
 
-    private fun shoot(session: CameraCaptureSession, metered: CaptureResult) {
+    private fun shoot(session: CameraCaptureSession, result: TotalCaptureResult) {
         val camera = checkNotNull(device)
         val raw = checkNotNull(rawReader)
-        val meteredTimeNs = checkNotNull(metered.get(CaptureResult.SENSOR_EXPOSURE_TIME))
-        val meteredIso = checkNotNull(metered.get(CaptureResult.SENSOR_SENSITIVITY))
+        val lens = lensResult(result)
+        val meteredTimeNs = checkNotNull(
+            lens.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        )
+        val meteredIso = checkNotNull(
+            lens.get(CaptureResult.SENSOR_SENSITIVITY) ?: result.get(CaptureResult.SENSOR_SENSITIVITY)
+        )
         val plan = PhotonEngine.plan(
-            style, characteristics, meteredTimeNs, meteredIso, maxFrames,
+            style, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames,
         )
         Log.d(
             TAG, "$style after $warmUpFrames frames metered $meteredTimeNs ns ISO $meteredIso, " +
@@ -231,6 +253,15 @@ class NightBurst(
             set(CaptureRequest.SENSOR_FRAME_DURATION, plan.timeNs)
             // One white balance for every frame of the merge
             set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            // A lens the preview was not on focused itself while warming up: hold that focus
+            val focused = lens.get(CaptureResult.LENS_FOCUS_DISTANCE)
+            val focusable = (characteristics.get(
+                CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE
+            ) ?: 0f) > 0f
+            if (focusDistance == null && focused != null && focusable) {
+                set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                set(CaptureRequest.LENS_FOCUS_DISTANCE, focused)
+            }
         }.build()
 
         frameCount = plan.frames
@@ -244,8 +275,9 @@ class NightBurst(
             request: CaptureRequest,
             result: TotalCaptureResult,
         ) = guard {
-            val timestamp = checkNotNull(result.get(CaptureResult.SENSOR_TIMESTAMP))
-            results[timestamp] = result
+            val lens = lensResult(result)
+            val timestamp = checkNotNull(lens.get(CaptureResult.SENSOR_TIMESTAMP))
+            results[timestamp] = lens
             finishIfComplete()
         }
 
@@ -278,7 +310,7 @@ class NightBurst(
             frames.add(
                 PhotonEngine.copyFrame(
                     characteristics, plane.buffer, it.width, it.height,
-                    plane.rowStride, it.timestamp,
+                    plane.rowStride, it.timestamp, zoom,
                 )
             )
         }

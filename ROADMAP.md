@@ -57,3 +57,12 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 7.5 Beyaz dengesi seçici (sarı-yeşil ton), v1.5.8 cihazda ayar uygulanıyor, loş iç mekân testi bekliyor. HAL'de renk sıcaklığı/ton (CCT) modu yok, otomatik düzeltme yapılmadı
 - [ ] 7.6 Video kalitesi
 - [~] 7.7 Doğal işleme anahtarı (keskinleştirme/gürültü azaltma kısılır), v1.5.8 cihazda ayar uygulanıyor, sabit sahne kıyası bekliyor
+
+## Faz 8: PhotoFoto genişletme (kullanıcı isteği 2026-12-10)
+- [x] 8.1 Ön kamera ayna: Photon zaten aynalıyordu, Vcam EXIF ile geri çeviriyordu (v1.7.0)
+- [~] 8.2 PhotoFoto lens seçimi: 0.6x UW, 3x ve 5x fiziksel lens (`setPhysicalCameraId`), ara oranlar RAW kırpma (v1.7.0, cihaz testi bekliyor). 2x ana sensörün 12 MP RAW'ından kırpma, 3 MP çıkar; 50 MP RAW (maximum resolution) sonra
+- [ ] 8.3 PhotoFoto gelişmiş dinamik aralık (Photon bracketing: kısa pozlu kareler)
+- [ ] 8.4 Beklemesiz Photon: Camera2 oturumu açık kalır (önizleme + RAW), deklanşörde CameraX değişimi yok, işleme arka planda
+- [ ] 8.5 8.4 yolu normal CAMERA modunda ön ve arka kamerada
+- [ ] 8.6 CAMERA modunda 1x/3x/5x renk sıçraması ve düşük ışıkta 5x kararması (5x f/3.4, analog ISO en çok 226)
+- [ ] 8.7 10x üstü dijital yakınlaştırma (HAL üçüncü taraf uygulamaya en çok 10x veriyor; Samsung 100x açık değil), kullanıcı kararı bekliyor

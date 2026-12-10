@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.util.Size
+import android.util.SizeF
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -21,6 +22,8 @@ import app.grapheneos.camera.R
 import com.vcam.photon.PhotonEngine
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.hypot
 
 private const val TAG = "NightCapturer"
 // What PhotonCamera shoots by default; photo mode takes fewer in good light
@@ -57,11 +60,22 @@ class NightCapturer(private val capturer: ImageCapturer) {
         }
     }
 
+    private class Lens(
+        val physicalId: String?,
+        val characteristics: CameraCharacteristics,
+        val zoom: Float,
+    )
+
     private class Shot(
         val saver: ImageSaver,
         val cameraId: String,
+        // The lens of a logical camera the burst streams from, null for the camera as a whole
+        val physicalId: String?,
+        // Of that lens, when there is one
         val characteristics: CameraCharacteristics,
         val rawSize: Size,
+        // Digital zoom on top of the lens
+        val zoom: Float,
         val rotationDegrees: Int,
         val focusDistance: Float?,
         val style: PhotonEngine.Style,
@@ -88,17 +102,34 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         val shot = try {
             PhotonEngine.init(activity)
-            val characteristics = Camera2Interop.getCameraCharacteristics(camera.cameraInfo)
+            val logical = Camera2Interop.getCameraCharacteristics(camera.cameraInfo)
+            val zoom = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+            val lens = if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
+                pickLens(logical, zoom)
+            } else {
+                Lens(null, logical, 1f)
+            }
+            val characteristics = lens.characteristics
             val focusable = (characteristics.get(
                 CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE
             ) ?: 0f) > 0f
+            val preview = lastResult.value
+            // The preview's focus is only of use on the lens the preview is on
+            val previewLens = preview?.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+            val sameLens = lens.physicalId == null || lens.physicalId == previewLens
             Shot(
                 saver,
                 Camera2CameraInfo.from(camera.cameraInfo).cameraId,
+                lens.physicalId,
                 characteristics,
-                imageCapture.resolutionInfo?.resolution ?: largestRawSize(characteristics),
+                if (lens.physicalId == null) {
+                    imageCapture.resolutionInfo?.resolution ?: largestRawSize(characteristics)
+                } else {
+                    largestRawSize(characteristics)
+                },
+                lens.zoom,
                 camera.cameraInfo.getSensorRotationDegrees(imageCapture.targetRotation),
-                lastResult.value?.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { focusable },
+                preview?.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { focusable && sameLens },
                 if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
                     PhotonEngine.Style.PHOTO
                 } else {
@@ -140,12 +171,46 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
         val plan = if (timeNs != null && iso != null) {
-            PhotonEngine.plan(shot.style, shot.characteristics, timeNs, iso, BURST_FRAMES)
+            PhotonEngine.plan(shot.style, shot.characteristics, shot.zoom, timeNs, iso, BURST_FRAMES)
         } else {
             null
         }
         val frameNs = maxOf(plan?.timeNs ?: 0L, SHORTEST_FRAME_NS)
         return CAMERA_SWAP_MS + (plan?.frames ?: BURST_FRAMES) * frameNs / 1_000_000
+    }
+
+    // PhotonCamera's way to zoom: the longest lens that does not crop more than asked, then the
+    // rest digitally. 2x is the main lens cropped, 3x and 5x are the telephoto lenses.
+    private fun pickLens(logical: CameraCharacteristics, zoom: Float): Lens {
+        val reference = equivalentFocalLength(logical)
+        val lenses = logical.physicalCameraIds.mapNotNull { id ->
+            val lens = runCatching { cameraManager.getCameraCharacteristics(id) }.getOrNull()
+            val raw = lens?.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                ?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
+            val focal = lens?.let { equivalentFocalLength(it) }
+            if (raw && focal != null && reference != null) {
+                Triple(id, lens, (focal / reference).toFloat())
+            } else {
+                null
+            }
+        }
+        val chosen = lenses.filter { it.third <= zoom * 1.05f }.maxByOrNull { it.third }
+            ?: lenses.minByOrNull { it.third }
+        Log.d(TAG, "zoom $zoom, lenses ${lenses.map { "${it.first}=${it.third}" }}, chose ${chosen?.first}")
+        // The main lens through the logical camera, as before; it is the best tested path
+        if (chosen == null || abs(chosen.third - 1f) < 0.05f) {
+            return Lens(null, logical, maxOf(1f, zoom))
+        }
+        return Lens(chosen.first, chosen.second, maxOf(1f, zoom / chosen.third))
+    }
+
+    // From the diagonal of the sensor, so lenses with different sensor shapes compare
+    private fun equivalentFocalLength(characteristics: CameraCharacteristics): Double? {
+        val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            ?.firstOrNull() ?: return null
+        val sensor: SizeF = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            ?: return null
+        return focal * 43.27 / hypot(sensor.width.toDouble(), sensor.height.toDouble())
     }
 
     private fun largestRawSize(characteristics: CameraCharacteristics): Size {
@@ -179,8 +244,10 @@ class NightCapturer(private val capturer: ImageCapturer) {
     private fun shoot(shot: Shot) {
         burst = NightBurst(
             shot.cameraId,
+            shot.physicalId,
             shot.characteristics,
             shot.rawSize,
+            shot.zoom,
             shot.focusDistance,
             capturer.camConfig.whiteBalance,
             shot.style,
@@ -233,7 +300,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 cacheDir.mkdirs()
                 val jpeg = PhotonEngine.process(
                     PhotonEngine.Burst(
-                        shot.cameraId, shot.characteristics, result,
+                        shot.physicalId ?: shot.cameraId, shot.characteristics, result,
                         shot.rotationDegrees, shot.style, frames,
                     ),
                     File(cacheDir, "night_${System.currentTimeMillis()}"),
