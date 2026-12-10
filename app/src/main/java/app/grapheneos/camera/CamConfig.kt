@@ -1611,7 +1611,10 @@ class CamConfig(private val mActivity: MainActivity) {
             .requireLensFacing(lensFacing)
             .build()
 
-        if (currentMode.extensionMode != ExtensionMode.NONE) {
+        // Vcam's own night mode needs nothing from the vendor
+        val ownNight = currentMode == CameraMode.NIGHT && isPhotonNightSupported(lensFacing)
+
+        if (currentMode.extensionMode != ExtensionMode.NONE && !ownNight) {
             extensionsManager?.let { em ->
                 if (!isExtensionUsable(tCameraSelector, lensFacing, currentMode.extensionMode))
                     return false
