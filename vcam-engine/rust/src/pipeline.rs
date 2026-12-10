@@ -128,6 +128,14 @@ fn sharpness(frame: &RawFrame) -> f64 {
 /// Frames considered for the reference.
 const REFERENCE_CANDIDATES: usize = 3;
 
+/// A merged burst waiting to be developed.
+pub struct Merged {
+    plane: Plane,
+    frames: u32,
+    reference: u32,
+    merge_ms: f64,
+}
+
 /// Develops [frames] into [out], RGBA 8888 rows of [stride] bytes, oriented as asked. The
 /// output is `height x width` for quarter turns.
 pub fn process(
@@ -136,18 +144,22 @@ pub fn process(
     out: &mut [u8],
     stride: usize,
 ) -> Result<Report, Error> {
+    let merged = merge(params, frames)?;
+    develop(params, merged, out, stride)
+}
+
+/// Aligns and merges [frames]. They are no longer needed once this returns.
+pub fn merge(params: &Params, frames: &[&[u16]]) -> Result<Merged, Error> {
     let width = params.width as usize;
     let height = params.height as usize;
     let cfa = Cfa::from_android(params.cfa).ok_or(Error::UnsupportedSensor)?;
-    if frames.is_empty() || width < 16 || height < 16 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
-        return Err(Error::BadArguments);
-    }
-    if frames.iter().any(|f| f.len() < width * height) {
-        return Err(Error::BadArguments);
-    }
-    let orientation = Orientation { rotation: params.rotation % 360, mirror: params.mirror != 0 };
-    let (out_width, out_height) = orientation.output_size(width, height);
-    if stride < out_width * 4 || out.len() < stride * out_height {
+    if frames.is_empty()
+        || width < 16
+        || height < 16
+        || !width.is_multiple_of(2)
+        || !height.is_multiple_of(2)
+        || frames.iter().any(|f| f.len() < width * height)
+    {
         return Err(Error::BadArguments);
     }
 
@@ -177,9 +189,29 @@ pub fn process(
             merger.add(&scratch);
         }
     }
-    drop(scratch);
-    let mut merged = merger.finish();
-    let merge_ms = started.elapsed().as_secs_f64() * 1000.0;
+    Ok(Merged {
+        plane: merger.finish(),
+        frames: frames.len() as u32,
+        reference: reference as u32,
+        merge_ms: started.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+/// White balance, colour, tone and finish of a merged burst into [out], as [process].
+pub fn develop(
+    params: &Params,
+    merged: Merged,
+    out: &mut [u8],
+    stride: usize,
+) -> Result<Report, Error> {
+    let width = merged.plane.width;
+    let height = merged.plane.height;
+    let orientation = Orientation { rotation: params.rotation % 360, mirror: params.mirror != 0 };
+    let (out_width, out_height) = orientation.output_size(width, height);
+    if stride < out_width * 4 || out.len() < stride * out_height {
+        return Err(Error::BadArguments);
+    }
+    let Merged { plane: mut merged, frames, reference, merge_ms } = merged;
 
     let started = Instant::now();
     let camera = Some(params.camera_neutral).filter(|n| n.iter().all(|&v| v > 0.0));
@@ -214,8 +246,8 @@ pub fn process(
     render(&rgb, &look.finish, orientation, out, stride);
 
     Ok(Report {
-        frames: frames.len() as u32,
-        reference: reference as u32,
+        frames,
+        reference,
         neutral,
         exposure_stops,
         merge_ms,

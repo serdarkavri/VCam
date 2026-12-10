@@ -72,6 +72,6 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 
 ## Faz 9: Vcam Engine (Rust + C++, Photon'u temel alır, her cihazda çalışır)
 - [x] 9.1 Altyapı: `:vcam-engine` (Rust çekirdek `vcam-engine/rust`, C++ JNI `vcam-engine/src/main/cpp`, CI'da `cargo test`), "Vcam Engine test" düğmesi, "Photon Engine" anahtarı (önbellek silinir, uygulama yeniden başlar) (v1.12.0)
-- [~] 9.2 RAW foto hattı: hizalama/birleştirme, lens gölgesi, beyaz dengesi, renk matrisi, demosaic, ton eşleme, keskinleştirme; "Vcam Engine" anahtarı açıkken Gece/PhotoFoto bu motorla (v1.13.0, cihaz testi bekliyor). Eksik: bracketing, kareleri birleştirmeden sonra bırakma (bellek), EXIF pozlama bilgisi
+- [~] 9.2 RAW foto hattı: hizalama/birleştirme, lens gölgesi, beyaz dengesi, renk matrisi, demosaic, ton eşleme, keskinleştirme; "Vcam Engine" anahtarı açıkken Gece/PhotoFoto bu motorla (v1.13.0, cihaz testi bekliyor). Eksik: bracketing. v1.13.1: kareler birleştirmeden sonra bırakılır, EXIF yazılır
 - [ ] 9.3 Düşük ışıkta normal fotoğraf (7.4) Vcam Engine ile
 - [ ] 9.4 Video: gürültü azaltma ve ton (YUV, kare kare)

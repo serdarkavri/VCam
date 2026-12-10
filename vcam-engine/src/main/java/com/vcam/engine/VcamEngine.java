@@ -107,7 +107,8 @@ public final class VcamEngine {
 
     /**
      * Merges and develops [burst] into [out], an ARGB_8888 bitmap of the output size. Takes
-     * seconds: call it off the main thread. Returns a line about what was done.
+     * seconds: call it off the main thread. Returns a line about what was done. Frees the
+     * burst's frames, whatever the outcome, as soon as they are merged.
      */
     public static String process(Burst burst, Bitmap out) {
         requireLoaded();

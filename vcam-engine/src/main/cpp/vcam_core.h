@@ -58,9 +58,15 @@ typedef struct {
 
 const char *vcam_core_version(void);
 int32_t vcam_core_self_test(VcamSelfTestReport *report);
-// 0, -1 for bad arguments, -2 for a sensor that is not Bayer
-int32_t vcam_process(const VcamParams *params, const uint16_t *const *frames, uint32_t count,
-                     uint8_t *out, uint32_t stride, VcamReport *report);
+// pipeline::Merged, opaque
+typedef struct VcamMerged VcamMerged;
+
+// 0, -1 for bad arguments, -2 for a sensor that is not Bayer. The frames may be freed after.
+int32_t vcam_merge(const VcamParams *params, const uint16_t *const *frames, uint32_t count,
+                   VcamMerged **merged);
+// Frees merged whatever the result. 0, or -1 for bad arguments.
+int32_t vcam_develop(const VcamParams *params, VcamMerged *merged, uint8_t *out, uint32_t stride,
+                     VcamReport *report);
 
 #ifdef __cplusplus
 }

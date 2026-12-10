@@ -110,6 +110,24 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray frames,
                                               jintArray ints, jfloatArray floats,
                                               jfloatArray shading, jobject bitmap) {
+    const jsize count = env->GetArrayLength(frames);
+    std::vector<jlong> handles(count);
+    env->GetLongArrayRegion(frames, 0, count, handles.data());
+    std::vector<const uint16_t *> pointers(count);
+    for (jsize k = 0; k < count; k++) {
+        pointers[k] = reinterpret_cast<const uint16_t *>(handles[k]);
+    }
+    // The frames are ours now: gone after the merge, or when this returns early
+    struct FrameOwner {
+        std::vector<const uint16_t *> &pointers;
+        void release() {
+            for (auto &p : pointers) {
+                std::free(const_cast<uint16_t *>(p));
+                p = nullptr;
+            }
+        }
+        ~FrameOwner() { release(); }
+    } owner{pointers};
     if (env->GetArrayLength(ints) != kIntCount || env->GetArrayLength(floats) != kFloatCount) {
         throwState(env, "Wrong parameter count");
         return nullptr;
@@ -119,13 +137,6 @@ Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray fr
     env->GetIntArrayRegion(ints, 0, kIntCount, i.data());
     env->GetFloatArrayRegion(floats, 0, kFloatCount, f.data());
 
-    const jsize count = env->GetArrayLength(frames);
-    std::vector<jlong> handles(count);
-    env->GetLongArrayRegion(frames, 0, count, handles.data());
-    std::vector<const uint16_t *> pointers(count);
-    for (jsize k = 0; k < count; k++) {
-        pointers[k] = reinterpret_cast<const uint16_t *>(handles[k]);
-    }
 
     std::vector<jfloat> gains;
     if (shading != nullptr) {
@@ -177,8 +188,14 @@ Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray fr
     const uint32_t outHeight = rotated ? params.width : params.height;
     int32_t result = -1;
     if (info.width == outWidth && info.height == outHeight) {
-        result = vcam_process(&params, pointers.data(), count, static_cast<uint8_t *>(pixels),
-                              info.stride, &report);
+        VcamMerged *merged = nullptr;
+        result = vcam_merge(&params, pointers.data(), count, &merged);
+        // Hundreds of megabytes the rest of the pipeline can use
+        owner.release();
+        if (result == 0) {
+            result = vcam_develop(&params, merged, static_cast<uint8_t *>(pixels), info.stride,
+                                  &report);
+        }
     }
     AndroidBitmap_unlockPixels(env, bitmap);
     if (result != 0) {

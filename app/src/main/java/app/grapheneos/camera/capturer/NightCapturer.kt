@@ -19,15 +19,18 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidxc.exifinterface.media.ExifInterface
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
 import com.vcam.engine.VcamEngine
 import com.vcam.photon.PhotonEngine
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 private const val TAG = "NightCapturer"
 // What PhotonCamera shoots by default; photo mode takes fewer in good light
@@ -43,6 +46,8 @@ private const val SHORTEST_FRAME_NS = 33_000_000L
 private const val MAIN_LENS_MAX_ZOOM = 2.5f
 // JPEG quality of Vcam Engine photos when the photo quality setting is automatic
 private const val DEFAULT_QUALITY = 95
+// Space for the EXIF block added to an encoded photo
+private const val EXIF_ROOM = 64 * 1024
 
 /**
  * Night and PhotoFoto modes: a burst of RAW frames, merged by the PhotonCamera engine or by Vcam
@@ -426,18 +431,45 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 burst.outputWidth(), burst.outputHeight(), Bitmap.Config.ARGB_8888,
             )
             try {
-                Log.d(TAG, "Vcam Engine: ${VcamEngine.process(burst, bitmap)}")
+                frames.forEach(VcamBurstEngine::handOver)
+                val report = VcamEngine.process(burst, bitmap)
+                Log.d(TAG, "Vcam Engine: $report")
                 val jpeg = ByteArrayOutputStream().use { out ->
                     check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
                         "Unable to encode the photo"
                     }
                     out.toByteArray()
                 }
-                shot.saver.saveRenderedJpeg(jpeg)
+                shot.saver.saveRenderedJpeg(withExif(jpeg, shot, frames.first(), report))
             } finally {
                 bitmap.recycle()
             }
         }
+    }
+
+    // What PhotonCamera's JPEGs carry: the burst's exposure, the lens and what the engine did
+    private fun withExif(jpeg: ByteArray, shot: Shot, frame: VcamFrame, report: String): ByteArray = try {
+        val exif = ExifInterface(ByteArrayInputStream(jpeg))
+        val characteristics = shot.characteristics
+        exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
+        exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
+        exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Vcam Engine ${VcamEngine.version()}")
+        exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, report)
+        exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, (frame.exposureTimeNs / 1e9).toString())
+        exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, frame.iso.toString())
+        characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()?.let {
+            exif.setAttribute(ExifInterface.TAG_F_NUMBER, it.toString())
+        }
+        characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()?.let {
+            exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 1000).roundToInt()}/1000")
+        }
+        ByteArrayOutputStream(jpeg.size + EXIF_ROOM).use { out ->
+            exif.saveAttributes(ByteArrayInputStream(jpeg), out)
+            out.toByteArray()
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "saving the Vcam Engine photo without its EXIF", e)
+        jpeg
     }
 
     // One engine run on the processing thread; [release] frees the frames whatever happens

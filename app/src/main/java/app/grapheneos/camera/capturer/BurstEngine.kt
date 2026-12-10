@@ -210,6 +210,11 @@ object VcamBurstEngine : BurstEngine<VcamFrame> {
         frame.iso = iso
     }
 
+    /** Marks [frame] as the native engine's to free, which it does once it has merged it. */
+    fun handOver(frame: VcamFrame) {
+        synchronized(frame) { frame.released = true }
+    }
+
     override fun release(frame: VcamFrame) {
         synchronized(frame) {
             if (frame.released) return

@@ -2,6 +2,11 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.13.1
+
+- Vcam Engine: RAW kareler birleştirilir birleştirilmez bırakılır. 12 MP 15 karelik çekimde işleme sırasındaki bellek tepe değeri ~360 MB düşer; az RAM'li cihazlarda çökme riski azalır.
+- Vcam Engine fotoğraflarına EXIF: üretici, model, pozlama süresi, ISO, diyafram, odak uzaklığı, `Software` = "Vcam Engine <sürüm>", açıklama alanında motorun raporu (kare sayısı, referans kare, beyaz noktası, pozlama düzeltmesi, süreler). "Remove EXIF data after capture" açıksa silinir.
+
 ## v1.13.0
 
 - Vcam Engine fotoğraf işliyor: ek ayarlar > Engines > "Vcam Engine" anahtarı (varsayılan kapalı; değişince önbellek silinir, uygulama yeniden başlar). Açıkken Gece ve PhotoFoto burst'ü Photon yerine Vcam Engine ile işlenir. Photon motoru yüklenmez, Vulkan ve arm64 gerekmez: RAW veren her Bayer sensörlü cihazda çalışması hedefleniyor.
