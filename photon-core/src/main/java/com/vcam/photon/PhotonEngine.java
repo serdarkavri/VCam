@@ -17,6 +17,7 @@ import com.particlesdevs.photoncamera.capture.CaptureController;
 import com.particlesdevs.photoncamera.processing.ImageFrame;
 import com.particlesdevs.photoncamera.processing.ProcessingEventsListener;
 import com.particlesdevs.photoncamera.processing.encoder.ImageFormatConfig;
+import com.particlesdevs.photoncamera.processing.parameters.FrameNumberSelector;
 import com.particlesdevs.photoncamera.processing.parameters.IsoExpoSelector;
 import com.particlesdevs.photoncamera.processing.processor.HdrxProcessor;
 import com.particlesdevs.photoncamera.processing.processor.ProcessorBase;
@@ -149,6 +150,9 @@ public final class PhotonEngine {
             settings.ultraHdr = false;
             settings.frameCount = burst.frames.size();
             Allocator.binning = false;
+            // Photon's capture code records the burst size here; the noise model divides by it.
+            FrameNumberSelector.frameCount = burst.frames.size();
+            FrameNumberSelector.throwCount = 0;
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
             HashMap<Long, Double> exposures = new HashMap<>();

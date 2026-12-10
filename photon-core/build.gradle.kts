@@ -82,6 +82,24 @@ abstract class PatchPhotonSources : DefaultTask() {
 
         switchOnIdPosition(target.resolve("com/particlesdevs/photoncamera/ui/camera/CameraUIController.java"))
         addLibraryStart(target.resolve("com/particlesdevs/photoncamera/app/PhotonCamera.java"))
+        keepCaptureColors(target.resolve("com/particlesdevs/photoncamera/api/Camera2ApiAutoFix.java"))
+    }
+
+    // ApplyRes overwrites the result's colour values with the ones Photon's own preview last
+    // reported. Under Vcam there is no CaptureController, and the result of the still capture
+    // already carries them.
+    private fun keepCaptureColors(file: File) {
+        val text = file.readText()
+        val calls = Regex("""fix\.whitePoint\(\);\s*fix\.CCM\(\);""")
+        check(calls.findAll(text).count() == 1) {
+            "Camera2ApiAutoFix changed upstream; update PatchPhotonSources"
+        }
+        file.writeText(
+            calls.replace(
+                text,
+                "if (PhotonCamera.getCaptureController() != null) { fix.whitePoint(); fix.CCM(); }",
+            )
+        )
     }
 
     private fun switchOnIdPosition(file: File) {

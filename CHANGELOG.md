@@ -2,6 +2,12 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.5.1
+
+- Night mode: fixed "HdrX Processing Failed" on every shot. The engine tried to read colour values from PhotonCamera's own preview, which does not exist inside Vcam; the values of the captured frames are used now.
+- Night mode: the engine's noise model now gets the number of frames in the burst (it was zero).
+- Still not verified on a device.
+
 ## v1.5.0
 
 First version of night mode through the PhotonCamera engine. Not yet verified on a device.
