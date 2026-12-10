@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -35,6 +36,8 @@ private const val CAMERA_RELEASE_TIMEOUT_MS = 3_000L
 private const val CAMERA_SWAP_MS = 3_000L
 // A frame takes at least this long however short its exposure is
 private const val SHORTEST_FRAME_NS = 33_000_000L
+// Zoom ratio at which the Samsung HAL may move the preview to the telephoto lens
+private const val MAIN_LENS_MAX_ZOOM = 2.5f
 
 /**
  * Night and PhotoFoto modes: a burst of RAW frames, merged by the PhotonCamera engine into one
@@ -80,7 +83,14 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val focusDistance: Float?,
         val style: PhotonEngine.Style,
         val bracketing: Boolean,
-    )
+        // Takes the camera from CameraX at once and meters less
+        val lowLatency: Boolean,
+        // The preview's exposure time and ISO, when it is on the lens the burst uses
+        val previewExposure: Pair<Long, Int>?,
+    ) {
+        // A low latency shot falls back to waiting for CameraX once
+        var retried = false
+    }
 
     private val activity = capturer.mActivity
     private val mainExecutor = activity.mainExecutor
@@ -118,6 +128,22 @@ class NightCapturer(private val capturer: ImageCapturer) {
             // The preview's focus is only of use on the lens the preview is on
             val previewLens = preview?.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
             val sameLens = lens.physicalId == null || lens.physicalId == previewLens
+            val lowLatency = capturer.camConfig.photonLowLatency
+            val previewZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                preview?.get(CaptureResult.CONTROL_ZOOM_RATIO)
+            } else {
+                null
+            }
+            // Through the logical camera the burst gets the main lens; the preview is on it
+            // between 1x and the telephoto lens
+            val meteredOnLens = if (lens.physicalId != null) {
+                lens.physicalId == previewLens
+            } else {
+                logical.physicalCameraIds.isEmpty() ||
+                        previewZoom != null && previewZoom >= 1f && previewZoom < MAIN_LENS_MAX_ZOOM
+            }
+            val previewTimeNs = preview?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            val previewIso = preview?.get(CaptureResult.SENSOR_SENSITIVITY)
             Shot(
                 saver,
                 Camera2CameraInfo.from(camera.cameraInfo).cameraId,
@@ -137,6 +163,14 @@ class NightCapturer(private val capturer: ImageCapturer) {
                     PhotonEngine.Style.NIGHT
                 },
                 capturer.camConfig.currentMode == CameraMode.PHOTOFOTO && capturer.camConfig.photofotoHdr,
+                lowLatency = lowLatency,
+                previewExposure = if (
+                    lowLatency && meteredOnLens && previewTimeNs != null && previewIso != null
+                ) {
+                    Pair(previewTimeNs, previewIso)
+                } else {
+                    null
+                },
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
@@ -155,7 +189,13 @@ class NightCapturer(private val capturer: ImageCapturer) {
         activity.updateLastFrame()
         activity.startBurstAnimation()
         capturer.camConfig.releaseCamera()
-        shootWhenReleased(shot)
+        if (shot.lowLatency) {
+            // CameraX keeps the camera open for a second after the unbind, in case it is bound
+            // again. Opening it now disconnects CameraX's copy instead of waiting for it.
+            shoot(shot)
+        } else {
+            shootWhenReleased(shot)
+        }
     }
 
     /** Gives up a shot that is still being taken and returns with the camera closed. */
@@ -263,6 +303,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
             shot.style,
             BURST_FRAMES,
             shot.bracketing,
+            // Once the low latency open has failed, back to the full warm-up
+            shot.previewExposure.takeUnless { shot.retried },
+            shot.lowLatency && !shot.retried,
             onShot = { frames, result ->
                 mainExecutor.execute { onShot(shot, frames, result) }
             },
@@ -272,6 +315,14 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
     private fun fail(shot: Shot, cause: Exception) {
         if (pending !== shot) return
+        if (shot.lowLatency && !shot.retried) {
+            Log.w(TAG, "low latency burst failed, waiting for CameraX to close the camera", cause)
+            shot.retried = true
+            burst?.close()
+            burst = null
+            shootWhenReleased(shot)
+            return
+        }
         cancel()
         capturer.onCaptureError(
             ImageCaptureException(ImageCapture.ERROR_UNKNOWN, "Unable to shoot the burst", cause)

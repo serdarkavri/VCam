@@ -27,6 +27,7 @@ private const val TAG = "NightBurst"
 
 // Frames to let auto exposure and white balance settle in a freshly opened camera
 private const val WARM_UP_MIN_FRAMES = 6
+private const val QUICK_WARM_UP_MIN_FRAMES = 2
 private const val WARM_UP_MAX_FRAMES = 20
 
 // Each frame is copied out and closed as it arrives, so only a few are ever held
@@ -58,6 +59,10 @@ class NightBurst(
     private val maxFrames: Int,
     // Every third frame brighter, for the shadows
     private val bracketing: Boolean,
+    // Exposure time and ISO the preview metered on this lens: no need to wait for exposure
+    private val previewExposure: Pair<Long, Int>?,
+    // Fewer frames before the burst, for a quicker shot
+    private val quickWarmUp: Boolean,
     private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult) -> Unit,
     private val onError: (Exception) -> Unit,
 ) {
@@ -213,8 +218,9 @@ class NightBurst(
             if (burstStartedAt != 0L) return@guard
             warmUpFrames++
             // 3A runs on the logical camera, the lens reports its own exposure
+            val minFrames = if (quickWarmUp) QUICK_WARM_UP_MIN_FRAMES else WARM_UP_MIN_FRAMES
             if (warmUpFrames >= WARM_UP_MAX_FRAMES ||
-                warmUpFrames >= WARM_UP_MIN_FRAMES && hasSettled(result)
+                warmUpFrames >= minFrames && hasSettled(result)
             ) {
                 shoot(session, result)
             }
@@ -225,7 +231,7 @@ class NightBurst(
         val exposure = result.get(CaptureResult.CONTROL_AE_STATE)
         val whiteBalance = result.get(CaptureResult.CONTROL_AWB_STATE)
         val focus = result.get(CaptureResult.CONTROL_AF_STATE)
-        return exposure != CameraMetadata.CONTROL_AE_STATE_SEARCHING &&
+        return (previewExposure != null || exposure != CameraMetadata.CONTROL_AE_STATE_SEARCHING) &&
                 whiteBalance != CameraMetadata.CONTROL_AWB_STATE_SEARCHING &&
                 focus != CameraMetadata.CONTROL_AF_STATE_PASSIVE_SCAN
     }
@@ -234,17 +240,19 @@ class NightBurst(
         val camera = checkNotNull(device)
         val raw = checkNotNull(rawReader)
         val lens = lensResult(result)
-        val meteredTimeNs = checkNotNull(
+        val meteredTimeNs = previewExposure?.first ?: checkNotNull(
             lens.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         )
-        val meteredIso = checkNotNull(
+        val meteredIso = previewExposure?.second ?: checkNotNull(
             lens.get(CaptureResult.SENSOR_SENSITIVITY) ?: result.get(CaptureResult.SENSOR_SENSITIVITY)
         )
         val plan = PhotonEngine.plan(
             style, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
         )
         Log.d(
-            TAG, "$style after $warmUpFrames frames metered $meteredTimeNs ns ISO $meteredIso, " +
+            TAG, "$style after $warmUpFrames frames " +
+                    (if (previewExposure != null) "preview metered" else "metered") +
+                    " $meteredTimeNs ns ISO $meteredIso, " +
                     "burst ${plan.frames} x ${plan.timeNs} ns ISO ${plan.iso}" +
                     if (bracketing) ", bright ${plan.brightTimeNs} ns ISO ${plan.brightIso}" else ""
         )

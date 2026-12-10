@@ -123,6 +123,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val ULTRA_HDR = "ultra_hdr"
             const val NATURAL_PROCESSING = "natural_processing"
             const val PHOTOFOTO_HDR = "photofoto_hdr"
+            const val PHOTON_LOW_LATENCY = "photon_low_latency"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -179,6 +180,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val ULTRA_HDR = false
             const val NATURAL_PROCESSING = false
             const val PHOTOFOTO_HDR = false
+            const val PHOTON_LOW_LATENCY = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -640,6 +642,19 @@ class CamConfig(private val mActivity: MainActivity) {
             editor.apply()
 
             mActivity.settingsDialog.photofotoHdrToggle.isChecked = value
+        }
+
+    // Night and PhotoFoto bursts take the camera from CameraX at once and meter less
+    var photonLowLatency: Boolean
+        get() {
+            return mActivity.settingsDialog.photonLowLatencyToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.PHOTON_LOW_LATENCY, value)
+            editor.apply()
+
+            mActivity.settingsDialog.photonLowLatencyToggle.isChecked = value
         }
 
     // Photos only, night shots included. A vendor extension runs its own color processing.
@@ -1141,6 +1156,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.PHOTON_LOW_LATENCY)) {
+            editor.putBoolean(
+                SettingValues.Key.PHOTON_LOW_LATENCY,
+                SettingValues.Default.PHOTON_LOW_LATENCY
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.HDR_VIDEO)) {
             editor.putBoolean(
                 SettingValues.Key.HDR_VIDEO,
@@ -1225,6 +1247,11 @@ class CamConfig(private val mActivity: MainActivity) {
         photofotoHdr = commonPref.getBoolean(
             SettingValues.Key.PHOTOFOTO_HDR,
             SettingValues.Default.PHOTOFOTO_HDR
+        )
+
+        photonLowLatency = commonPref.getBoolean(
+            SettingValues.Key.PHOTON_LOW_LATENCY,
+            SettingValues.Default.PHOTON_LOW_LATENCY
         )
 
         ultraHdr = commonPref.getBoolean(
@@ -1901,6 +1928,11 @@ class CamConfig(private val mActivity: MainActivity) {
     fun releaseCamera() {
         val sessionConfig = boundSessionConfig ?: return
         boundSessionConfig = null
+        // Let go on purpose: a burst may take the camera from CameraX before it has closed it,
+        // which CameraX would report as the camera lost. The next bind observes the state again.
+        cameraStateSource?.removeObserver(cameraStateObserver)
+        cameraStateSource = null
+        boundCameraOpened = false
         cameraProvider?.unbind(sessionConfig)
     }
 

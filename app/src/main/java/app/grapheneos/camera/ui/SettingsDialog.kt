@@ -79,6 +79,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var ultraHdrToggle: MaterialSwitch
     var naturalProcessingToggle: MaterialSwitch
     var photofotoHdrToggle: MaterialSwitch
+    var photonLowLatencyToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
     var fps60Toggle: MaterialSwitch
 
@@ -94,6 +95,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var whiteBalanceSetting: View
     private var naturalProcessingSetting: View
     private var photofotoHdrSetting: View
+    private var photonLowLatencySetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
     private var selfIlluminationSetting: View
@@ -345,6 +347,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         whiteBalanceSetting = binding.whiteBalanceSetting
         naturalProcessingSetting = binding.naturalProcessingSetting
         photofotoHdrSetting = binding.photofotoHdrSetting
+        photonLowLatencySetting = binding.photonLowLatencySetting
 
         // Same order as R.array.white_balance_options
         val whiteBalanceModes = intArrayOf(
@@ -455,6 +458,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.photofotoHdrSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             photofotoHdrToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        photonLowLatencyToggle = binding.photonLowLatencySwitch
+        photonLowLatencyToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.photonLowLatency = isChecked
+        }
+        binding.photonLowLatencySwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            photonLowLatencyToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -609,6 +622,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             } else {
                 View.GONE
             }
+
+        photonLowLatencySetting.visibility =
+            if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
 
         naturalProcessingSetting.visibility =
             if (camConfig.isPhotoColorAdjustable && !camConfig.isPhotonBurst) {

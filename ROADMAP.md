@@ -62,7 +62,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 8.1 Ön kamera ayna: Photon zaten aynalıyordu, Vcam EXIF ile geri çeviriyordu (v1.7.0)
 - [x] 8.2 PhotoFoto lens seçimi: 0.6x UW, 3x ve 5x fiziksel lens (`setPhysicalCameraId`), ara oranlar RAW kırpma (v1.7.0, kullanıcı: çalışıyor). 2x ana sensörün 12 MP RAW'ından kırpma, 3 MP çıkar; 50 MP RAW (maximum resolution) sonra
 - [x] 8.3 PhotoFoto gelişmiş dinamik aralık: Photon "Normal" bracketing, her 3. kare 4x ışık (v1.8.0, kullanıcı: çalışıyor)
-- [ ] 8.4 Beklemesiz Photon: Camera2 oturumu açık kalır (önizleme + RAW), deklanşörde CameraX değişimi yok, işleme arka planda
+- [~] 8.4 Beklemesiz Photon. Ara adım v1.9.0: "Low latency" anahtarı (kamera CameraX'ten hemen devralınır, ölçüm önizlemeden, ısınma 2 kare), cihazda ölçüm bekliyor. Son adım: Camera2 oturumu açık kalır (önizleme + RAW), deklanşörde CameraX değişimi yok
 - [ ] 8.5 8.4 yolu normal CAMERA modunda ön ve arka kamerada
 - [ ] 8.6 CAMERA modunda 1x/3x/5x renk sıçraması ve düşük ışıkta 5x kararması (5x f/3.4, analog ISO en çok 226)
 - [x] 8.7 10x üstü dijital yakınlaştırma: yapılmayacak, kullanıcı 10x'te kalmayı seçti (HAL üçüncü taraf uygulamaya en çok 10x veriyor)

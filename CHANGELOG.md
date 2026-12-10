@@ -5,6 +5,7 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 ## v1.9.0
 
 - Gece ve PhotoFoto'da deklanşörden fotoğraf işlenene kadar vizörde hareketli bulanıklık animasyonu: donmuş kare hafifçe yakınlaşıp daire çizerek kayar, bulanıklık nefes alır gibi artıp azalır. İşleme bitince canlı önizleme açılır. Bu çekimlerde siyah deklanşör flaşı gösterilmez.
+- Gece ve PhotoFoto'da "Low latency" anahtarı (varsayılan kapalı, normal davranış değişmez): kamera CameraX'ten beklemeden devralınır (CameraX kapatmadan önce ~1 s bekletiyordu), ışık ölçümü önizlemeden alınır, ısınma 6 yerine en az 2 kare. Hızlı açılış başarısız olursa çekim bir kez eski yoldan tekrarlanır.
 
 ## v1.8.0
 
