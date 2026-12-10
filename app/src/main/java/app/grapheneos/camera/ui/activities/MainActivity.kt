@@ -807,6 +807,7 @@ open class MainActivity : AppCompatActivity(),
         previewView.previewStreamState.observe(this) { state: StreamState ->
             if (state == StreamState.STREAMING) {
                 hidePreviewTransition()
+                cdTimer.hideRemaining()
                 camConfig.reloadSettings()
 
                 restartRecordingIfPermissionsWasUnavailable()

@@ -18,6 +18,7 @@ class CountDownTimerUI @JvmOverloads constructor(
 ) : AppCompatTextView(context, attrs) {
 
     private lateinit var timer: CountDownTimer
+    private var remainingTimer: CountDownTimer? = null
     lateinit var mActivity: MainActivity
     lateinit var camConfig: CamConfig
 
@@ -39,7 +40,31 @@ class CountDownTimerUI @JvmOverloads constructor(
         camConfig = mainActivity.camConfig
     }
 
+    // Counts down a capture that is already under way. Unlike startTimer() it leaves the controls
+    // alone and takes no picture at the end.
+    fun showRemaining(durationMs: Long) {
+        hideRemaining()
+        alpha = 1f
+        textSize = endSize
+        visibility = View.VISIBLE
+        remainingTimer = object : CountDownTimer(durationMs, 200L) {
+            override fun onTick(pendingMs: Long) {
+                text = ((pendingMs + 999) / 1000).toString()
+            }
+
+            override fun onFinish() = hideRemaining()
+        }.start()
+    }
+
+    fun hideRemaining() {
+        val running = remainingTimer ?: return
+        running.cancel()
+        remainingTimer = null
+        visibility = View.GONE
+    }
+
     fun startTimer() {
+        hideRemaining()
         cancelTimer()
 
         timer = object : CountDownTimer(mActivity.timerDuration * 1000L, 1000L) {

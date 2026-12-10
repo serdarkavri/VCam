@@ -26,6 +26,11 @@ private const val TAG = "NightCapturer"
 private const val BURST_FRAMES = 15
 // How long CameraX gets to close the camera before the burst gives up
 private const val CAMERA_RELEASE_TIMEOUT_MS = 3_000L
+// What a shot costs on the S25 Ultra besides the frames: taking the camera from CameraX, letting it
+// settle and bringing the preview back
+private const val CAMERA_SWAP_MS = 3_000L
+// A frame takes at least this long however short its exposure is
+private const val SHORTEST_FRAME_NS = 33_000_000L
 
 /**
  * Night mode on cameras without a vendor night extension: a burst of RAW frames with a long
@@ -101,6 +106,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         pending = shot
         activity.showMessage(R.string.night_hold_still)
+        activity.cdTimer.showRemaining(expectedWaitMs(shot.characteristics))
 
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
@@ -110,10 +116,25 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
     /** Gives up a shot that is still being taken and returns with the camera closed. */
     fun cancel() {
+        // Not only for a pending shot: the preview may still be on its way back
+        activity.cdTimer.hideRemaining()
         pending = null
         stopAwaitingRelease()
         burst?.close()
         burst = null
+    }
+
+    // From the shutter press until the preview is back, going by what the preview is metering now
+    private fun expectedWaitMs(characteristics: CameraCharacteristics): Long {
+        val result = lastResult.value
+        val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+        val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
+        val frameNs = if (timeNs != null && iso != null) {
+            PhotonEngine.nightExposure(characteristics, timeNs, iso).timeNs
+        } else {
+            0L
+        }
+        return CAMERA_SWAP_MS + BURST_FRAMES * maxOf(frameNs, SHORTEST_FRAME_NS) / 1_000_000
     }
 
     private fun largestRawSize(characteristics: CameraCharacteristics): Size {
