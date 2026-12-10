@@ -47,3 +47,11 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 6.3 "Gece" sekmesi: CameraX RAW 8 kare + `TotalCaptureResult` → `PhotonEngine.process` (v1.5.0). v1.5.3 uzun pozlama + 15 kare (3.4), S25 Ultra'da çalışıyor (parlak, detaylı). Eksik: bracketing, gyro verisi, yakınlaştırma
 - [ ] 6.4 Photon özellikleri tek tek: RAW/DNG, manuel/pro mod, galeri, cihaz profilleri
 - Güncelleme: `gh repo sync serdarkavri/PhotonCamera -b dev` sonra `git submodule update --remote photon`
+
+## Faz 7: Hız ve kalite (A planı: Vcam taban)
+- [x] 7.1 Açılış: kamera uzantı sorgusunu beklemez, `initializeCamera` tek sefer (v1.5.4)
+- [ ] 7.2 Uygulamaya dönüşte kamera bir kez kurulur
+- [ ] 7.3 Gece: ayrı Camera2 burst yolu (~18 s yerine hedef ~5 s)
+- [ ] 7.4 Düşük ışıkta normal fotoğraf Photon motorundan
+- [ ] 7.5 Beyaz dengesi düzeltmesi (sarı-yeşil ton)
+- [ ] 7.6 Video kalitesi

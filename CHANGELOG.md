@@ -2,6 +2,11 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.5.4
+
+- Açılış hızlandı: kamera artık cihaz uzantılarının sorgulanmasını beklemeden başlıyor (S25 Ultra'da ilk açılışta ~1.1 s).
+- Açılışta kameranın bazen iki kez kurulması düzeltildi.
+
 ## v1.5.3
 
 - Night mode: dark scenes came out nearly black. The burst used the camera's auto exposure (a short shutter at very high ISO); it now uses PhotonCamera's night exposure, with a shutter of up to 1/3 s and a lower ISO.

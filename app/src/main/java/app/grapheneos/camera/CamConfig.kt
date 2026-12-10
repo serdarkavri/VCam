@@ -1285,11 +1285,19 @@ class CamConfig(private val mActivity: MainActivity) {
 
     }
 
+    // onResume() asks twice before the provider has arrived. A second round would bind the
+    // camera a second time, so it only records that it wanted a forced start.
+    private var providerRequested = false
+    private var providerRequestForced = false
+
     fun initializeCamera(forced: Boolean = false) {
         if (cameraProvider != null) {
             startCamera(forced = forced)
             return
         }
+        providerRequestForced = providerRequestForced || forced
+        if (providerRequested) return
+        providerRequested = true
         val cameraProviderFuture = ProcessCameraProvider.getInstance(mActivity)
 
         cameraProviderFuture.addListener(fun() {
@@ -1297,6 +1305,7 @@ class CamConfig(private val mActivity: MainActivity) {
             try {
                 provider = cameraProviderFuture.get()
             } catch (e: ExecutionException) {
+                providerRequested = false
                 mActivity.showMessage(mActivity.getString(R.string.camera_provider_init_failure))
                 return
             }
@@ -1321,12 +1330,27 @@ class CamConfig(private val mActivity: MainActivity) {
                 }
             }
 
+            // Asking the vendor for its extensions took 1.1 s of a cold start on the S25 Ultra,
+            // which has none. Only a mode that is made of an extension has to wait for the answer;
+            // for any other the camera starts now and the tabs are refreshed when it arrives.
+            val waitForExtensions = currentMode.extensionMode != ExtensionMode.NONE
+            if (!waitForExtensions) {
+                startCamera(forced = providerRequestForced)
+            }
+            val onExtensionsSettled = {
+                if (waitForExtensions) {
+                    startCamera(forced = providerRequestForced)
+                } else if (camera != null && !mActivity.isDestroyed) {
+                    loadTabs()
+                }
+            }
+
             // Despite the name, getInstanceAsync() runs its one-time initialization body
             // synchronously on the calling thread, and that body asks the vendor's extensions
             // proxy service for each camera's advertised extensions until it finds one that has
             // any -- measured at a handful of binder round trips on the main thread during
             // startup on a Pixel 7 Pro. Call it from a short-lived thread instead; only the
-            // listener has to run on the main thread, for the field write and startCamera().
+            // listener has to run on the main thread, for the field write and what follows it.
             thread {
                 try {
                     val extensionsManagerFuture =
@@ -1338,23 +1362,22 @@ class CamConfig(private val mActivity: MainActivity) {
                         } catch (e: ExecutionException) {
                             mActivity.showMessage(mActivity.getString(R.string.extensions_manager_init_failure))
                         }
-                        startCamera(forced = forced)
+                        onExtensionsSettled()
                     }, ContextCompat.getMainExecutor(mActivity))
                 } catch (e: Exception) {
                     // getInstanceAsync() runs its initialization synchronously (see above), so it
                     // -- or addListener -- can throw right here on this background thread, where an
-                    // escaping exception would crash the process and, worse, leave the camera never
-                    // started because the listener never runs. Recover exactly as the future-failure
-                    // path does: report it and start the camera without extensions, on the main
-                    // thread.
+                    // escaping exception would crash the process and, worse, leave an extension
+                    // mode never started because the listener never runs. Recover exactly as the
+                    // future-failure path does: report it and carry on without extensions, on the
+                    // main thread.
                     Log.e(TAG, "Extensions manager initialization failed", e)
                     ContextCompat.getMainExecutor(mActivity).execute {
                         mActivity.showMessage(mActivity.getString(R.string.extensions_manager_init_failure))
-                        startCamera(forced = forced)
+                        onExtensionsSettled()
                     }
                 }
             }
-
         }, ContextCompat.getMainExecutor(mActivity))
     }
 
