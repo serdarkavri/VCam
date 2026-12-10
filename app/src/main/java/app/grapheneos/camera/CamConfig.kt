@@ -1,6 +1,5 @@
 package app.grapheneos.camera
 
-import android.hardware.camera2.CaptureRequest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
@@ -2066,11 +2065,7 @@ class CamConfig(private val mActivity: MainActivity) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW)
                         it.setFlashMode(ImageCapture.FLASH_MODE_OFF)
                         Camera2Interop.Extender(it)
-                            .setCaptureRequestOption(
-                                CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
-                                CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON
-                            )
-                            .setSessionCaptureCallback(NightCapturer.captureResults)
+                            .setSessionCaptureCallback(NightCapturer.lastResult)
                     } else if (!isVideoMode && ultraHdr && isUltraHdrSupported()) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                     }

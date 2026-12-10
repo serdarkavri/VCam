@@ -37,7 +37,8 @@ class ImageCapturer(val mActivity: MainActivity) {
 
     private var isCaptureButtonFaded = false
 
-    private val nightCapturer by lazy { NightCapturer(this) }
+    private val lazyNightCapturer = lazy { NightCapturer(this) }
+    private val nightCapturer by lazyNightCapturer
 
     private fun fadeCaptureButton() {
         // The shutter stops the recording a snapshot is taken from, so it stays live for one
@@ -130,6 +131,8 @@ class ImageCapturer(val mActivity: MainActivity) {
     fun cancelPendingCaptureRequest() {
         if (isTakingPicture) {
             currentImageSaver?.cancelCaptureRequest()
+            // A night burst holds the camera itself and has to let go of it now
+            if (lazyNightCapturer.isInitialized()) nightCapturer.cancel()
 
             unfadeCaptureButton()
             currentImageSaver = null

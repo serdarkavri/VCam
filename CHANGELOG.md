@@ -2,6 +2,11 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.5.5
+
+- Gece çekimi hızlandı: 15 kare artık CameraX'ten tek tek değil, sensöre tek seferde isteniyor (hedef: ~18 s yerine ~5 s). Çekim sırasında önizleme donar, kareler alınır alınmaz geri gelir.
+- Gece çekiminde odak önizlemedekiyle aynı kalır.
+
 ## v1.5.4
 
 - Açılış hızlandı: kamera artık cihaz uzantılarının sorgulanmasını beklemeden başlıyor (S25 Ultra'da ilk açılışta ~1.1 s).

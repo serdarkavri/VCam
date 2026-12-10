@@ -1,0 +1,310 @@
+package app.grapheneos.camera.capturer
+
+import android.annotation.SuppressLint
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureFailure
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Log
+import android.util.Size
+import android.view.Surface
+import com.vcam.photon.PhotonEngine
+
+private const val TAG = "NightBurst"
+
+// Frames to let auto exposure and white balance settle in a freshly opened camera
+private const val WARM_UP_MIN_FRAMES = 6
+private const val WARM_UP_MAX_FRAMES = 20
+
+// Each frame is copied out and closed as it arrives, so only a few are ever held
+private const val IMAGE_BUFFERS = 6
+private const val FEWEST_USABLE_FRAMES = 3
+private const val TIMEOUT_MS = 15_000L
+
+/**
+ * Shoots a night burst on the camera by itself. CameraX hands out one still at a time and applies a
+ * manual exposure to its preview too, so every long frame waited about a second behind the preview;
+ * here the whole burst goes to the sensor at once.
+ *
+ * CameraX has to be done with the camera before [start]. The work runs on a thread of its own, which
+ * is also where [onShot] or [onError] is called, at most once and with the camera already closed.
+ * [close] may be called from any thread and returns with the camera closed.
+ */
+class NightBurst(
+    private val cameraId: String,
+    private val characteristics: CameraCharacteristics,
+    private val rawSize: Size,
+    private val focusDistance: Float?,
+    private val frameCount: Int,
+    private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult) -> Unit,
+    private val onError: (Exception) -> Unit,
+) {
+    private var closed = false
+    private var device: CameraDevice? = null
+    private var rawReader: ImageReader? = null
+    private var warmUpReader: ImageReader? = null
+
+    private var warmUpFrames = 0
+    private var burstStartedAt = 0L
+
+    private val frames = ArrayList<PhotonEngine.Frame>()
+    private val results = HashMap<Long, TotalCaptureResult>()
+    private var failedCaptures = 0
+    private var lostImages = 0
+
+    private val timeout = Runnable {
+        guard { throw IllegalStateException("The camera did not deliver the burst in time") }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun start(manager: CameraManager) {
+        handler.postDelayed(timeout, TIMEOUT_MS)
+        handler.post {
+            guard { manager.openCamera(cameraId, deviceCallback, handler) }
+        }
+    }
+
+    @Synchronized
+    fun close() {
+        if (closed) return
+        closed = true
+        handler.removeCallbacks(timeout)
+        runCatching { device?.close() }
+        device = null
+        rawReader?.close()
+        warmUpReader?.close()
+        frames.forEach { it.release() }
+        frames.clear()
+    }
+
+    // Every step holds the monitor, so close() can't pull an image away while it is being copied
+    @Synchronized
+    private fun guard(step: () -> Unit) {
+        if (closed) return
+        try {
+            step()
+        } catch (e: Exception) {
+            close()
+            onError(e)
+        }
+    }
+
+    private val deviceCallback = object : CameraDevice.StateCallback() {
+        override fun onOpened(camera: CameraDevice) {
+            synchronized(this@NightBurst) {
+                if (closed) {
+                    camera.close()
+                    return
+                }
+                device = camera
+            }
+            guard { configure(camera) }
+        }
+
+        override fun onDisconnected(camera: CameraDevice) = lost(camera, "disconnected")
+
+        override fun onError(camera: CameraDevice, error: Int) = lost(camera, "error $error")
+
+        private fun lost(camera: CameraDevice, reason: String) {
+            camera.close()
+            guard { throw IllegalStateException("Camera $reason") }
+        }
+    }
+
+    private fun configure(camera: CameraDevice) {
+        val raw = ImageReader.newInstance(
+            rawSize.width, rawSize.height, ImageFormat.RAW_SENSOR, IMAGE_BUFFERS,
+        )
+        raw.setOnImageAvailableListener({ guard { takeImage(it) } }, handler)
+        rawReader = raw
+
+        // Stands in for a preview while the camera settles; nobody looks at these frames
+        val size = warmUpSize()
+        val warmUp = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
+        warmUp.setOnImageAvailableListener(
+            { reader -> guard { reader.acquireLatestImage()?.close() } }, handler,
+        )
+        warmUpReader = warmUp
+
+        val callback = object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(session: CameraCaptureSession) = guard {
+                val request = request(camera, CameraDevice.TEMPLATE_PREVIEW, warmUp.surface)
+                session.setRepeatingRequest(request.build(), warmUpCallback, handler)
+            }
+
+            override fun onConfigureFailed(session: CameraCaptureSession) = guard {
+                throw IllegalStateException("The camera rejected the night session")
+            }
+        }
+        camera.createCaptureSession(
+            SessionConfiguration(
+                SessionConfiguration.SESSION_REGULAR,
+                listOf(OutputConfiguration(warmUp.surface), OutputConfiguration(raw.surface)),
+                { handler.post(it) },
+                callback,
+            )
+        )
+    }
+
+    private fun warmUpSize(): Size {
+        val sizes = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.YUV_420_888)
+        return sizes
+            ?.filter { it.width <= 1440 && it.width * 3 == it.height * 4 }
+            ?.maxByOrNull { it.width }
+            ?: Size(640, 480)
+    }
+
+    private fun request(camera: CameraDevice, template: Int, target: Surface) =
+        camera.createCaptureRequest(template).apply {
+            addTarget(target)
+            set(
+                CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
+                CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON,
+            )
+            // Where the preview was focused, tap to focus included: no hunting in the dark
+            if (focusDistance != null) {
+                set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance)
+            }
+        }
+
+    private val warmUpCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult,
+        ) = guard {
+            if (burstStartedAt != 0L) return@guard
+            warmUpFrames++
+            if (warmUpFrames >= WARM_UP_MAX_FRAMES ||
+                warmUpFrames >= WARM_UP_MIN_FRAMES && hasSettled(result)
+            ) {
+                shoot(session, result)
+            }
+        }
+    }
+
+    private fun hasSettled(result: CaptureResult): Boolean {
+        val exposure = result.get(CaptureResult.CONTROL_AE_STATE)
+        val whiteBalance = result.get(CaptureResult.CONTROL_AWB_STATE)
+        val focus = result.get(CaptureResult.CONTROL_AF_STATE)
+        return exposure != CameraMetadata.CONTROL_AE_STATE_SEARCHING &&
+                whiteBalance != CameraMetadata.CONTROL_AWB_STATE_SEARCHING &&
+                focus != CameraMetadata.CONTROL_AF_STATE_PASSIVE_SCAN
+    }
+
+    private fun shoot(session: CameraCaptureSession, metered: CaptureResult) {
+        val camera = checkNotNull(device)
+        val raw = checkNotNull(rawReader)
+        val meteredTimeNs = checkNotNull(metered.get(CaptureResult.SENSOR_EXPOSURE_TIME))
+        val meteredIso = checkNotNull(metered.get(CaptureResult.SENSOR_SENSITIVITY))
+        val exposure = PhotonEngine.nightExposure(characteristics, meteredTimeNs, meteredIso)
+        Log.d(
+            TAG, "after $warmUpFrames frames metered $meteredTimeNs ns ISO $meteredIso, " +
+                    "burst ${exposure.timeNs} ns ISO ${exposure.iso}"
+        )
+
+        val request = request(camera, CameraDevice.TEMPLATE_STILL_CAPTURE, raw.surface).apply {
+            set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+            set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure.timeNs)
+            set(CaptureRequest.SENSOR_SENSITIVITY, exposure.iso)
+            set(CaptureRequest.SENSOR_FRAME_DURATION, exposure.timeNs)
+            // One white balance for every frame of the merge
+            set(CaptureRequest.CONTROL_AWB_LOCK, true)
+        }.build()
+
+        burstStartedAt = SystemClock.elapsedRealtime()
+        session.captureBurst(List(frameCount) { request }, burstCallback, handler)
+    }
+
+    private val burstCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult,
+        ) = guard {
+            val timestamp = checkNotNull(result.get(CaptureResult.SENSOR_TIMESTAMP))
+            results[timestamp] = result
+            finishIfComplete()
+        }
+
+        override fun onCaptureFailed(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            failure: CaptureFailure,
+        ) = guard {
+            Log.w(TAG, "a frame failed, reason ${failure.reason}")
+            failedCaptures++
+            finishIfComplete()
+        }
+
+        override fun onCaptureBufferLost(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            target: Surface,
+            frameNumber: Long,
+        ) = guard {
+            Log.w(TAG, "lost the image of frame $frameNumber")
+            lostImages++
+            finishIfComplete()
+        }
+    }
+
+    private fun takeImage(reader: ImageReader) {
+        val image = reader.acquireNextImage() ?: return
+        image.use {
+            val plane = it.planes[0]
+            frames.add(
+                PhotonEngine.copyFrame(
+                    characteristics, plane.buffer, it.width, it.height,
+                    plane.rowStride, it.timestamp,
+                )
+            )
+        }
+        finishIfComplete()
+    }
+
+    private fun finishIfComplete() {
+        if (results.size + failedCaptures < frameCount) return
+        val usable = frames.filter { results.containsKey(it.timestampNs()) }
+        if (usable.size < results.size - lostImages) return
+
+        check(usable.size >= FEWEST_USABLE_FRAMES) {
+            "Only ${usable.size} of $frameCount frames arrived"
+        }
+        for (frame in usable) {
+            val result = results.getValue(frame.timestampNs())
+            frame.setExposure(
+                checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)),
+                checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)),
+            )
+        }
+        val first = results.getValue(usable.minOf { it.timestampNs() })
+        Log.d(
+            TAG, "${usable.size} frames in " +
+                    "${SystemClock.elapsedRealtime() - burstStartedAt} ms"
+        )
+
+        // These now belong to the receiver, so close() must not release them
+        frames.removeAll(usable)
+        close()
+        onShot(usable, first)
+    }
+
+    private companion object {
+        val handler by lazy { Handler(HandlerThread(TAG).apply { start() }.looper) }
+    }
+}

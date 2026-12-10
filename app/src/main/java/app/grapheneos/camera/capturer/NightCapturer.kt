@@ -1,85 +1,76 @@
 package app.grapheneos.camera.capturer
 
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import androidx.camera.camera2.interop.Camera2CameraControl
+import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.ImageProxy
 import app.grapheneos.camera.R
 import com.vcam.photon.PhotonEngine
 import java.io.File
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 
 private const val TAG = "NightCapturer"
 // What PhotonCamera shoots by default
 private const val BURST_FRAMES = 15
+// How long CameraX gets to close the camera before the burst gives up
+private const val CAMERA_RELEASE_TIMEOUT_MS = 3_000L
 
 /**
  * Night mode on cameras without a vendor night extension: a burst of RAW frames with a long
  * shutter, merged by the PhotonCamera engine into one JPEG, which then goes through the usual
- * [ImageSaver].
+ * [ImageSaver]. The burst takes the camera away from CameraX for a moment, see [NightBurst].
  */
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 class NightCapturer(private val capturer: ImageCapturer) {
 
-    /** Sensor metadata of recent frames, which the camera delivers apart from the images. */
-    class CaptureResults : CameraCaptureSession.CaptureCallback() {
-        private val lock = ReentrantLock()
-        private val arrived = lock.newCondition()
-        private val results = object : LinkedHashMap<Long, TotalCaptureResult>() {
-            // Preview frames land here too, so keep several seconds' worth
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TotalCaptureResult>?) =
-                size > 256
-        }
+    /** The latest frame of the bound camera, preview included. It says where the lens is focused. */
+    class LastResult : CameraCaptureSession.CaptureCallback() {
+        @Volatile
+        var value: TotalCaptureResult? = null
+            private set
 
         override fun onCaptureCompleted(
             session: CameraCaptureSession,
             request: CaptureRequest,
             result: TotalCaptureResult,
         ) {
-            val timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
-            lock.withLock {
-                results[timestamp] = result
-                arrived.signalAll()
-            }
-        }
-
-        fun await(timestamp: Long): TotalCaptureResult? = lock.withLock {
-            var remaining = TimeUnit.SECONDS.toNanos(3)
-            while (results[timestamp] == null && remaining > 0) {
-                remaining = arrived.awaitNanos(remaining)
-            }
-            results[timestamp]
+            value = result
         }
     }
 
     private class Shot(
-        val imageCapture: ImageCapture,
         val saver: ImageSaver,
-        val control: Camera2CameraControl,
         val cameraId: String,
         val characteristics: CameraCharacteristics,
-    ) {
-        val frames = ArrayList<PhotonEngine.Frame>()
-        var rotationDegrees = 0
-
-        fun release() = frames.forEach { it.release() }
-    }
+        val rawSize: Size,
+        val rotationDegrees: Int,
+        val focusDistance: Float?,
+    )
 
     private val activity = capturer.mActivity
     private val mainExecutor = activity.mainExecutor
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val cameraManager = activity.getSystemService(CameraManager::class.java)
+
+    // The shot being taken, from the shutter press until its frames are in. Main thread only.
+    private var pending: Shot? = null
+    private var burst: NightBurst? = null
+    private var availabilityCallback: CameraManager.AvailabilityCallback? = null
+    private val releaseTimeout = Runnable {
+        pending?.let { fail(it, IllegalStateException("The camera was not released")) }
+    }
 
     var isProcessing = false
         private set
@@ -89,12 +80,17 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         val shot = try {
             PhotonEngine.init(activity)
+            val characteristics = Camera2Interop.getCameraCharacteristics(camera.cameraInfo)
+            val focusable = (characteristics.get(
+                CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE
+            ) ?: 0f) > 0f
             Shot(
-                imageCapture,
                 saver,
-                Camera2CameraControl.from(camera.cameraControl),
                 Camera2CameraInfo.from(camera.cameraInfo).cameraId,
-                Camera2Interop.getCameraCharacteristics(camera.cameraInfo),
+                characteristics,
+                imageCapture.resolutionInfo?.resolution ?: largestRawSize(characteristics),
+                camera.cameraInfo.getSensorRotationDegrees(imageCapture.targetRotation),
+                lastResult.value?.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { focusable },
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
@@ -103,142 +99,106 @@ class NightCapturer(private val capturer: ImageCapturer) {
             return
         }
 
-        imageCapture.flashMode = ImageCapture.FLASH_MODE_OFF
+        pending = shot
         activity.showMessage(R.string.night_hold_still)
 
-        // RAW frames ignore digital zoom, so show what will really be captured
-        camera.cameraControl.setZoomRatio(1f).addListener({ meter(shot) }, mainExecutor)
+        // The preview freezes on this frame while the burst has the camera
+        activity.updateLastFrame()
+        capturer.camConfig.releaseCamera()
+        shootWhenReleased(shot)
     }
 
-    /** One auto exposed frame to learn how dark the scene is. It is not part of the burst. */
-    private fun meter(shot: Shot) {
-        shoot(shot) { image ->
-            val timestamp = image.use { it.imageInfo.timestamp }
-            val result = captureResults.await(timestamp)
-            val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
-            val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
-            mainExecutor.execute { expose(shot, timeNs, iso) }
+    /** Gives up a shot that is still being taken and returns with the camera closed. */
+    fun cancel() {
+        pending = null
+        stopAwaitingRelease()
+        burst?.close()
+        burst = null
+    }
+
+    private fun largestRawSize(characteristics: CameraCharacteristics): Size {
+        val sizes = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+        return checkNotNull(sizes?.maxByOrNull { it.width.toLong() * it.height }) {
+            "The camera has no RAW output"
         }
     }
 
-    /** Fixes the exposure for the burst, then shoots it. */
-    private fun expose(shot: Shot, meteredTimeNs: Long?, meteredIso: Int?) {
-        if (shot.saver.isCancelled) return
-
-        if (meteredTimeNs == null || meteredIso == null) {
-            Log.w(TAG, "no metering data, shooting with auto exposure")
-            takeFrame(shot)
-            return
-        }
-
-        val exposure = PhotonEngine.nightExposure(shot.characteristics, meteredTimeNs, meteredIso)
-        Log.d(TAG, "metered $meteredTimeNs ns ISO $meteredIso, " +
-                "burst ${exposure.timeNs} ns ISO ${exposure.iso}")
-
-        // Stays on the camera, preview included, until it is cleared
-        val options = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF,
-            )
-            .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure.timeNs)
-            .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, exposure.iso)
-            .build()
-        shot.control.setCaptureRequestOptions(options)
-            .addListener({ takeFrame(shot) }, mainExecutor)
-    }
-
-    private fun restoreAutoExposure(shot: Shot) {
-        shot.control.clearCaptureRequestOptions()
-    }
-
-    private fun abandon(shot: Shot) {
-        restoreAutoExposure(shot)
-        shot.release()
-    }
-
-    private fun shoot(shot: Shot, onImage: (ImageProxy) -> Unit) {
-        shot.imageCapture.takePicture(
-            ImageSaver.imageCaptureCallbackExecutor,
-            object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) = onImage(image)
-
-                override fun onError(exception: ImageCaptureException) {
-                    mainExecutor.execute {
-                        abandon(shot)
-                        if (!shot.saver.isCancelled) capturer.onCaptureError(exception)
-                    }
-                }
+    // CameraX closes the camera some time after the unbind
+    private fun shootWhenReleased(shot: Shot) {
+        val callback = object : CameraManager.AvailabilityCallback() {
+            override fun onCameraAvailable(cameraId: String) {
+                if (cameraId != shot.cameraId || availabilityCallback !== this) return
+                stopAwaitingRelease()
+                shoot(shot)
             }
+        }
+        availabilityCallback = callback
+        mainHandler.postDelayed(releaseTimeout, CAMERA_RELEASE_TIMEOUT_MS)
+        cameraManager.registerAvailabilityCallback(callback, mainHandler)
+    }
+
+    private fun stopAwaitingRelease() {
+        mainHandler.removeCallbacks(releaseTimeout)
+        availabilityCallback?.let { cameraManager.unregisterAvailabilityCallback(it) }
+        availabilityCallback = null
+    }
+
+    private fun shoot(shot: Shot) {
+        burst = NightBurst(
+            shot.cameraId,
+            shot.characteristics,
+            shot.rawSize,
+            shot.focusDistance,
+            BURST_FRAMES,
+            onShot = { frames, result ->
+                mainExecutor.execute { onShot(shot, frames, result) }
+            },
+            onError = { mainExecutor.execute { fail(shot, it) } },
+        ).apply { start(cameraManager) }
+    }
+
+    private fun fail(shot: Shot, cause: Exception) {
+        if (pending !== shot) return
+        cancel()
+        capturer.onCaptureError(
+            ImageCaptureException(ImageCapture.ERROR_UNKNOWN, "Unable to shoot the night burst", cause)
         )
+        restartPreview()
     }
 
-    private fun takeFrame(shot: Shot) {
-        if (shot.saver.isCancelled) {
-            abandon(shot)
+    private fun restartPreview() {
+        // Otherwise resuming binds the camera again
+        if (activity.isStarted) capturer.camConfig.startCamera(true)
+    }
+
+    private fun onShot(shot: Shot, frames: List<PhotonEngine.Frame>, result: TotalCaptureResult) {
+        if (pending !== shot || shot.saver.isCancelled) {
+            frames.forEach { it.release() }
             return
         }
-
-        shoot(shot) { image ->
-            val rotation = image.imageInfo.rotationDegrees
-            val copy = runCatching {
-                image.use {
-                    val plane = it.planes[0]
-                    PhotonEngine.copyFrame(
-                        shot.characteristics, plane.buffer, it.width, it.height,
-                        plane.rowStride, it.imageInfo.timestamp,
-                    )
-                }
-            }
-            mainExecutor.execute { onFrame(shot, copy, rotation) }
-        }
-    }
-
-    private fun onFrame(shot: Shot, copy: Result<PhotonEngine.Frame>, rotation: Int) {
-        val frame = copy.getOrElse {
-            abandon(shot)
-            capturer.onCaptureError(
-                ImageCaptureException(ImageCapture.ERROR_UNKNOWN, "Unable to copy a RAW frame", it)
-            )
-            return
-        }
-        shot.frames.add(frame)
-        shot.rotationDegrees = rotation
-
-        when {
-            shot.saver.isCancelled -> abandon(shot)
-            shot.frames.size < BURST_FRAMES -> takeFrame(shot)
-            else -> process(shot)
-        }
-    }
-
-    private fun process(shot: Shot) {
-        restoreAutoExposure(shot)
+        pending = null
+        burst = null
         isProcessing = true
         capturer.onCaptureSuccess()
         activity.showMessage(R.string.night_processing)
+        // Brings the preview back while the engine works
+        restartPreview()
+        process(shot, frames, result)
+    }
 
+    private fun process(shot: Shot, frames: List<PhotonEngine.Frame>, result: TotalCaptureResult) {
         val cacheDir = File(activity.applicationContext.cacheDir, "night")
 
         processingExecutor.execute {
             try {
                 check(PhotonEngine.awaitReady()) { "Vulkan pipelines are unavailable" }
 
-                val results = shot.frames.map { frame ->
-                    val result = checkNotNull(captureResults.await(frame.timestampNs())) {
-                        "No sensor metadata for frame ${frame.timestampNs()}"
-                    }
-                    frame.setExposure(
-                        checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)),
-                        checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)),
-                    )
-                    result
-                }
-
                 cacheDir.mkdirs()
                 val jpeg = PhotonEngine.process(
                     PhotonEngine.Burst(
-                        shot.cameraId, shot.characteristics, results.first(),
-                        shot.rotationDegrees, shot.frames,
+                        shot.cameraId, shot.characteristics, result,
+                        shot.rotationDegrees, frames,
                     ),
                     File(cacheDir, "night_${System.currentTimeMillis()}"),
                 )
@@ -250,7 +210,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 val failure = RuntimeException("${e.message}\n\n${recentLog()}", e)
                 mainExecutor.execute { capturer.onNightProcessingError(failure) }
             } finally {
-                shot.release()
+                frames.forEach { it.release() }
                 mainExecutor.execute { isProcessing = false }
             }
         }
@@ -266,7 +226,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
     }
 
     companion object {
-        val captureResults = CaptureResults()
+        val lastResult = LastResult()
 
         // One at a time for the whole process: the engine keeps its state in statics
         private val processingExecutor = Executors.newSingleThreadExecutor()
