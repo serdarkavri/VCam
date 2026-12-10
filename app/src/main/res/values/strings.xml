@@ -263,6 +263,8 @@
     <string name="photon_engine_desc">Night and PhotoFoto merge RAW bursts on the GPU. Off hides both modes.</string>
     <string name="vcam_engine">Vcam Engine</string>
     <string name="vcam_engine_desc">Night and PhotoFoto merge RAW bursts on the CPU, on any device. Used instead of Photon Engine while on.</string>
+    <string name="vcam_plus">VCam Engine+</string>
+    <string name="vcam_plus_desc">For recent phones. Night and PhotoFoto with the C++ engine: frequency domain merge, exposure fusion. Used instead of the other engines while on.</string>
     <string name="engine_restart_title">Restart Vcam?</string>
     <string name="engine_restart_message">Vcam clears its cache and restarts to switch engines.</string>
     <string name="restart">Restart</string>

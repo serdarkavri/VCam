@@ -79,7 +79,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 ## Faz 10: VCam Engine+ (saf C++ çekirdek, CPU + GPU, amiral ve güncel orta segment)
 - [x] 10.1 Hizalama + frekans uzayı birleştirme (HDR+ makalesi), CPU, ölçüm testi (v1.14.0)
 - [x] 10.2 C++ son işleme: yönlü demosaic, pozlama kaynaştırma, renk gürültüsü, unsharp (v1.14.0)
-- [ ] 10.3 Uygulama: JNI, "VCam Engine+" anahtarı, Gece/PhotoFoto
+- [~] 10.3 Uygulama: JNI, "VCam Engine+" anahtarı, Gece/PhotoFoto (v1.14.0, cihaz testi bekliyor)
 - [ ] 10.4 Vulkan GPU: birleştirme ve son işleme compute shader'larda
 - [ ] 10.5 Ultra HDR çıktı (gain map), 10 bit fotoğraf
 - [ ] 10.6 50 MP RAW (maximum resolution)

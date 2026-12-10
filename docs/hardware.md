@@ -37,3 +37,11 @@ Ek ayarlar > Engines > "Vcam Engine" açıkken Gece ve PhotoFoto bu motorla işl
 - **Süre:** S25 Ultra'da sentetik 1.9 MP 8 karelik burst ~0.25 s. 12 MP 15 kare için birkaç saniye beklenir; yavaş işlemcilerde daha uzun.
 
 "Vcam Engine test" düğmesi motorun o cihazda yüklenip çalıştığını, gürültü kazancını ve süreyi gösterir.
+
+## VCam Engine+
+
+Amiral ve güncel orta segment telefonlar hedefli C++ motoru. Donanım koşulları Vcam Engine ile aynı (RAW veren Bayer kamera, GPU gerekmez). Daha çok işlemci ve bellek ister:
+
+- **Süre:** S25 Ultra'da 12 MP 15 kare ~3.7 s (birleştirme 2.0 s, son işleme 1.7 s). Orta segmentte birkaç katı beklenir.
+- **Bellek:** son işlemede tepe ~450 MB. 6 GB altı RAM önerilmez.
+- GPU (Vulkan) hızlandırması henüz yok (`ROADMAP.md` 10.4).

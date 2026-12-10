@@ -114,6 +114,12 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
             confirmEngineSwitch(vcamEngineSwitch, CamConfig.SettingValues.Key.VCAM_ENGINE)
         }
         binding.vcamEngineSetting.setOnClickListener { vcamEngineSwitch.performClick() }
+        val vcamPlusSwitch = binding.vcamPlusSwitch
+        vcamPlusSwitch.isChecked = camConfig.vcamPlusEnabled
+        vcamPlusSwitch.setOnClickListener {
+            confirmEngineSwitch(vcamPlusSwitch, CamConfig.SettingValues.Key.VCAM_ENGINE_PLUS)
+        }
+        binding.vcamPlusSetting.setOnClickListener { vcamPlusSwitch.performClick() }
 
         val sIAPToggle = binding.saveImageAsPreviewToggle
 

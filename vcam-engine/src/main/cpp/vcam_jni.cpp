@@ -8,11 +8,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <new>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "device_info.h"
+#include "plus/engine.h"
+#include "plus/synthetic.h"
 #include "vcam_core.h"
 
 namespace {
@@ -43,7 +46,8 @@ std::string selfTestReport() {
     out << "Total: " << totalMs << " ms\n\n";
     out << "Merge: " << (merged ? "OK" : "failed") << "\n";
     out << "White balance: " << (balanced ? "OK" : "failed") << "\n";
-    out << "Pipeline: " << (developed ? "OK" : "failed");
+    out << "Pipeline: " << (developed ? "OK" : "failed") << "\n\n";
+    out << vcamplus::selfTest();
     return out.str();
 }
 
@@ -55,7 +59,7 @@ void throwState(JNIEnv *env, const std::string &message) {
 // Index of each value in VcamEngine.Burst's int and float arrays
 enum Ints {
     kWidth, kHeight, kCfa, kOwnWhiteBalance, kShadingColumns, kShadingRows, kFullWidth,
-    kFullHeight, kCropX, kCropY, kRotation, kMirror, kStyle, kIntCount
+    kFullHeight, kCropX, kCropY, kRotation, kMirror, kStyle, kPlus, kIntCount
 };
 enum Floats {
     kBlack = 0, kWhite = 4, kNoiseScale, kNoiseOffset, kNeutral, kMatrix = kNeutral + 3,
@@ -187,7 +191,20 @@ Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray fr
     const uint32_t outWidth = rotated ? params.height : params.width;
     const uint32_t outHeight = rotated ? params.width : params.height;
     int32_t result = -1;
-    if (info.width == outWidth && info.height == outHeight) {
+    const bool fits = info.width == outWidth && info.height == outHeight;
+    if (fits && i[kPlus] != 0) {
+        try {
+            vcamplus::Merged merged;
+            const bool done = vcamplus::merge(params, pointers.data(), count, merged);
+            owner.release();
+            if (done && vcamplus::finish(params, merged, static_cast<uint8_t *>(pixels),
+                                         info.stride, report)) {
+                result = 0;
+            }
+        } catch (const std::bad_alloc &) {
+            result = -3;
+        }
+    } else if (fits) {
         VcamMerged *merged = nullptr;
         result = vcam_merge(&params, pointers.data(), count, &merged);
         // Hundreds of megabytes the rest of the pipeline can use
@@ -199,8 +216,9 @@ Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray fr
     }
     AndroidBitmap_unlockPixels(env, bitmap);
     if (result != 0) {
-        throwState(env, result == -2 ? "Vcam Engine supports Bayer sensors only"
-                                     : "Vcam Engine rejected the burst");
+        throwState(env, result == -2   ? "Vcam Engine supports Bayer sensors only"
+                        : result == -3 ? "Not enough memory for the burst"
+                                       : "Vcam Engine rejected the burst");
         return nullptr;
     }
 

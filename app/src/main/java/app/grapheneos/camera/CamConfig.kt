@@ -130,6 +130,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SAMSUNG_TAGS = "samsung_tags"
             const val PHOTON_ENGINE = "photon_engine"
             const val VCAM_ENGINE = "vcam_engine"
+            const val VCAM_ENGINE_PLUS = "vcam_engine_plus"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -191,6 +192,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SAMSUNG_TAGS = false
             const val PHOTON_ENGINE = true
             const val VCAM_ENGINE = false
+            const val VCAM_ENGINE_PLUS = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -383,11 +385,17 @@ class CamConfig(private val mActivity: MainActivity) {
         SettingValues.Default.VCAM_ENGINE
     )
 
+    val vcamPlusEnabled = commonPref.getBoolean(
+        SettingValues.Key.VCAM_ENGINE_PLUS,
+        SettingValues.Default.VCAM_ENGINE_PLUS
+    )
+
     // PhotonCamera's native code is arm64 only and needs Vulkan, checked when it processes
     private val isPhotonUsable = photonEngineEnabled && "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
 
-    // Night and PhotoFoto bursts go to Vcam Engine when it is on and loads, else to PhotonCamera
-    val useVcamEngine by lazy { vcamEngineEnabled && VcamEngine.load() }
+    // Night and PhotoFoto bursts go to Vcam Engine or Engine+ when one is on and loads, else to
+    // PhotonCamera
+    val useVcamEngine by lazy { (vcamEngineEnabled || vcamPlusEnabled) && VcamEngine.load() }
     private lateinit var modePref: SharedPreferences
 
     var lastCapturedItem: CapturedItem? = null

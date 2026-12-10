@@ -16,7 +16,13 @@ endif()
 add_library(vcam_core STATIC IMPORTED)
 set_target_properties(vcam_core PROPERTIES IMPORTED_LOCATION "${VCAM_CORE_LIB}")
 
-add_library(vcamengine SHARED vcam_jni.cpp device_info.cpp)
+# VCam Engine+: the C++ engine. -ffast-math lets the compiler vectorise its float loops with
+# NEON; finite math stays checked.
+set(VCAM_PLUS_SOURCES plus/align.cpp plus/merge.cpp plus/finish.cpp plus/synthetic.cpp)
+set_source_files_properties(${VCAM_PLUS_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "-O3;-ffast-math;-fno-finite-math-only")
+
+add_library(vcamengine SHARED vcam_jni.cpp device_info.cpp ${VCAM_PLUS_SOURCES})
 target_compile_options(vcamengine PRIVATE -Wall -Wextra -O2)
 target_link_libraries(vcamengine PRIVATE vcam_core jnigraphics log dl m)
 # Only the JNI entry points need to be visible

@@ -5,7 +5,8 @@ import android.graphics.Bitmap;
 import java.nio.ByteBuffer;
 
 /**
- * Vcam Engine: image processing in Rust (rust/) behind a C++ JNI layer (src/main/cpp/).
+ * Vcam Engine: image processing in Rust (rust/) behind a C++ JNI layer (src/main/cpp/), and
+ * VCam Engine+ in C++ (src/main/cpp/plus/) behind the same layer.
  * Unlike PhotonCamera it needs no GPU, so it runs on any ABI the app ships for.
  */
 public final class VcamEngine {
@@ -81,6 +82,8 @@ public final class VcamEngine {
         public int rotation;
         public boolean mirror;
         public int style = STYLE_PHOTO;
+        /** Develop with VCam Engine+, the C++ engine with the frequency domain merge. */
+        public boolean plus;
 
         public int outputWidth() {
             return rotation % 180 == 90 ? height : width;
@@ -117,7 +120,7 @@ public final class VcamEngine {
                 burst.shading != null ? burst.shadingColumns : 0,
                 burst.shading != null ? burst.shadingRows : 0,
                 burst.fullWidth, burst.fullHeight, burst.cropX, burst.cropY,
-                burst.rotation, burst.mirror ? 1 : 0, burst.style,
+                burst.rotation, burst.mirror ? 1 : 0, burst.style, burst.plus ? 1 : 0,
         };
         float[] floats = new float[19];
         System.arraycopy(burst.black, 0, floats, 0, 4);

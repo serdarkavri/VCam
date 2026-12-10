@@ -427,20 +427,24 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 shot.characteristics, result, frames, shot.rotationDegrees, shot.style,
                 shot.ownWhiteBalance,
             )
+            // Both on: Engine+ it is
+            burst.plus = capturer.camConfig.vcamPlusEnabled
+            val engine = if (burst.plus) "VCam Engine+" else "Vcam Engine"
             val bitmap = Bitmap.createBitmap(
                 burst.outputWidth(), burst.outputHeight(), Bitmap.Config.ARGB_8888,
             )
             try {
                 frames.forEach(VcamBurstEngine::handOver)
                 val report = VcamEngine.process(burst, bitmap)
-                Log.d(TAG, "Vcam Engine: $report")
+                Log.d(TAG, "$engine: $report")
                 val jpeg = ByteArrayOutputStream().use { out ->
                     check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
                         "Unable to encode the photo"
                     }
                     out.toByteArray()
                 }
-                shot.saver.saveRenderedJpeg(withExif(jpeg, shot, frames.first(), report))
+                val software = "$engine ${VcamEngine.version()}"
+                shot.saver.saveRenderedJpeg(withExif(jpeg, shot, frames.first(), software, report))
             } finally {
                 bitmap.recycle()
             }
@@ -448,12 +452,18 @@ class NightCapturer(private val capturer: ImageCapturer) {
     }
 
     // What PhotonCamera's JPEGs carry: the burst's exposure, the lens and what the engine did
-    private fun withExif(jpeg: ByteArray, shot: Shot, frame: VcamFrame, report: String): ByteArray = try {
+    private fun withExif(
+        jpeg: ByteArray,
+        shot: Shot,
+        frame: VcamFrame,
+        software: String,
+        report: String,
+    ): ByteArray = try {
         val exif = ExifInterface(ByteArrayInputStream(jpeg))
         val characteristics = shot.characteristics
         exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
         exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
-        exif.setAttribute(ExifInterface.TAG_SOFTWARE, "Vcam Engine ${VcamEngine.version()}")
+        exif.setAttribute(ExifInterface.TAG_SOFTWARE, software)
         exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, report)
         exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, (frame.exposureTimeNs / 1e9).toString())
         exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, frame.iso.toString())
