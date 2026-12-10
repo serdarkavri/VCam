@@ -76,6 +76,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var includeAudioToggle: MaterialSwitch
     var enableEISToggle: MaterialSwitch
     var ultraHdrToggle: MaterialSwitch
+    var naturalProcessingToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
     var fps60Toggle: MaterialSwitch
 
@@ -89,6 +90,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var enableEISSetting: View
     private var ultraHdrSetting: View
     private var whiteBalanceSetting: View
+    private var naturalProcessingSetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
     private var selfIlluminationSetting: View
@@ -338,6 +340,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         enableEISSetting = binding.enableEisSetting
         ultraHdrSetting = binding.ultraHdrSetting
         whiteBalanceSetting = binding.whiteBalanceSetting
+        naturalProcessingSetting = binding.naturalProcessingSetting
 
         // Same order as R.array.white_balance_options
         val whiteBalanceModes = intArrayOf(
@@ -428,6 +431,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.ultraHdrSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             ultraHdrToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        naturalProcessingToggle = binding.naturalProcessingSwitch
+        naturalProcessingToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.naturalProcessing = isChecked
+        }
+        binding.naturalProcessingSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            naturalProcessingToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -575,6 +588,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         whiteBalanceSetting.visibility =
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE
+
+        naturalProcessingSetting.visibility =
+            if (camConfig.isPhotoColorAdjustable && !camConfig.isPhotonNight) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         hdrVideoSetting.visibility =
             if (camConfig.isVideoMode && camConfig.isHdrVideoSupported()) {

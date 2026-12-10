@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.os.Build
@@ -118,6 +119,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val INCLUDE_AUDIO = "include_audio"
             const val ENABLE_EIS = "enable_eis"
             const val ULTRA_HDR = "ultra_hdr"
+            const val NATURAL_PROCESSING = "natural_processing"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -172,6 +174,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
             // Off until the S25 Ultra save path is verified on a real device
             const val ULTRA_HDR = false
+            const val NATURAL_PROCESSING = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -608,6 +611,20 @@ class CamConfig(private val mActivity: MainActivity) {
             applyColorSettings()
         }
 
+    // Less sharpening and noise reduction from the camera: more grain, no smeared detail
+    var naturalProcessing: Boolean
+        get() {
+            return mActivity.settingsDialog.naturalProcessingToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.NATURAL_PROCESSING, value)
+            editor.apply()
+
+            mActivity.settingsDialog.naturalProcessingToggle.isChecked = value
+            applyColorSettings()
+        }
+
     // Photos only, night shots included. A vendor extension runs its own color processing.
     val isPhotoColorAdjustable: Boolean
         get() = !isVideoMode && !isQRMode &&
@@ -620,6 +637,26 @@ class CamConfig(private val mActivity: MainActivity) {
         val options = CaptureRequestOptions.Builder()
         if (isPhotoColorAdjustable && whiteBalance != CaptureRequest.CONTROL_AWB_MODE_AUTO) {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, whiteBalance)
+        }
+        // Night shots are merged from RAW frames, which the camera does not process
+        if (isPhotoColorAdjustable && !isPhotonNight && naturalProcessing) {
+            val info = Camera2CameraInfo.from(camera.cameraInfo)
+            val edgeModes =
+                info.getCameraCharacteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+            if (edgeModes?.contains(CameraMetadata.EDGE_MODE_OFF) == true) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF
+                )
+            }
+            val noiseModes = info.getCameraCharacteristic(
+                CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES
+            )
+            if (noiseModes?.contains(CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL) == true) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.NOISE_REDUCTION_MODE,
+                    CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL
+                )
+            }
         }
         Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(options.build())
     }
@@ -1073,6 +1110,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.NATURAL_PROCESSING)) {
+            editor.putBoolean(
+                SettingValues.Key.NATURAL_PROCESSING,
+                SettingValues.Default.NATURAL_PROCESSING
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.HDR_VIDEO)) {
             editor.putBoolean(
                 SettingValues.Key.HDR_VIDEO,
@@ -1147,6 +1191,11 @@ class CamConfig(private val mActivity: MainActivity) {
         enableEIS = commonPref.getBoolean(
             SettingValues.Key.ENABLE_EIS,
             SettingValues.Default.ENABLE_EIS
+        )
+
+        naturalProcessing = commonPref.getBoolean(
+            SettingValues.Key.NATURAL_PROCESSING,
+            SettingValues.Default.NATURAL_PROCESSING
         )
 
         ultraHdr = commonPref.getBoolean(

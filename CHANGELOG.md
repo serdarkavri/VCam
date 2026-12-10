@@ -5,6 +5,7 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 ## v1.5.8
 
 - Fotoğraf ve gece modunda beyaz dengesi seçimi (Auto, Daylight, Cloudy, Fluorescent, Incandescent). Uygulama yeniden açılınca Auto'ya döner.
+- Fotoğraf modunda "Natural processing" anahtarı: kameranın keskinleştirmesi kapanır, gürültü azaltma en aza iner (daha az yapay, daha grenli). Varsayılan kapalı.
 
 ## v1.5.7
 

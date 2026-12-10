@@ -55,3 +55,4 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [ ] 7.4 Düşük ışıkta normal fotoğraf Photon motorundan
 - [~] 7.5 Beyaz dengesi seçici (sarı-yeşil ton), v1.5.8 cihaz testi bekliyor. HAL'de renk sıcaklığı/ton (CCT) modu yok, otomatik düzeltme yapılmadı
 - [ ] 7.6 Video kalitesi
+- [~] 7.7 Doğal işleme anahtarı (keskinleştirme/gürültü azaltma kısılır), v1.5.8 cihaz testi bekliyor
