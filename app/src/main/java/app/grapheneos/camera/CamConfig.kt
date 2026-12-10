@@ -1,5 +1,6 @@
 package app.grapheneos.camera
 
+import android.hardware.camera2.CaptureRequest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
@@ -53,6 +54,7 @@ import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.internal.muxer.MediaMuxerImpl
+import app.grapheneos.camera.capturer.NightCapturer
 import app.grapheneos.camera.capturer.useLimitedRangeHlg
 import app.grapheneos.camera.util.applySamsungFps60
 import androidx.core.content.ContextCompat
@@ -413,6 +415,11 @@ class CamConfig(private val mActivity: MainActivity) {
             return when {
                 isVideoMode -> {
                     AspectRatio.RATIO_16_9
+                }
+
+                // The RAW burst is the whole sensor
+                isPhotonNight -> {
+                    AspectRatio.RATIO_4_3
                 }
 
                 isQRMode -> {
@@ -1604,7 +1611,10 @@ class CamConfig(private val mActivity: MainActivity) {
             .requireLensFacing(lensFacing)
             .build()
 
-        if (currentMode.extensionMode != ExtensionMode.NONE) {
+        // Vcam's own night mode needs nothing from the vendor
+        val ownNight = currentMode == CameraMode.NIGHT && isPhotonNightSupported(lensFacing)
+
+        if (currentMode.extensionMode != ExtensionMode.NONE && !ownNight) {
             extensionsManager?.let { em ->
                 if (!isExtensionUsable(tCameraSelector, lensFacing, currentMode.extensionMode))
                     return false
@@ -1827,11 +1837,14 @@ class CamConfig(private val mActivity: MainActivity) {
 
         val extMode = currentMode.extensionMode
         var appliedExtension: Pair<Int, Int>? = null
+        isPhotonNight = false
         if (extMode != ExtensionMode.NONE) {
             val em = extensionsManager
             if (em != null && isExtensionUsable(cameraSelector, lensFacing, extMode)) {
                 appliedExtension = lensFacing to extMode
                 cameraSelector = em.getExtensionEnabledCameraSelector(cameraSelector, extMode)
+            } else if (currentMode == CameraMode.NIGHT && isPhotonNightSupported(lensFacing)) {
+                isPhotonNight = true
             } else {
                 Log.e(TAG, "Mode $currentMode isn't available for this device")
             }
@@ -1882,6 +1895,8 @@ class CamConfig(private val mActivity: MainActivity) {
         }
 
         val captureMode = when {
+            // A burst has to follow the shutter, not lock focus per frame or reach into the past
+            isPhotonNight -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
             waitForFocusLock -> ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
             // CameraX drops ZSL for extensions only after binding, too late for the session.
             enableZsl && appliedExtension == null -> ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
@@ -2001,7 +2016,7 @@ class CamConfig(private val mActivity: MainActivity) {
                     val resolutionSelectorBuilder = ResolutionSelector.Builder()
                         .setAspectRatioStrategy(aspectRatioStrategy)
 
-                    if (selectHighestResolution) {
+                    if (selectHighestResolution && !isPhotonNight) {
                         resolutionSelectorBuilder.setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
                     }
 
@@ -2011,7 +2026,16 @@ class CamConfig(private val mActivity: MainActivity) {
 
                     it.setJpegQuality(photoQuality)
 
-                    if (!isVideoMode && ultraHdr && isUltraHdrSupported()) {
+                    if (isPhotonNight) {
+                        it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW)
+                        it.setFlashMode(ImageCapture.FLASH_MODE_OFF)
+                        Camera2Interop.Extender(it)
+                            .setCaptureRequestOption(
+                                CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
+                                CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON
+                            )
+                            .setSessionCaptureCallback(NightCapturer.captureResults)
+                    } else if (!isVideoMode && ultraHdr && isUltraHdrSupported()) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                     }
 
@@ -2316,6 +2340,30 @@ class CamConfig(private val mActivity: MainActivity) {
         }
     }
 
+    // Without a vendor night extension, night mode is Vcam's own: a RAW burst merged by the
+    // PhotonCamera engine. arm64 only, and only in the plain camera activity: lock screen sessions
+    // must not write the engine's preferences, and capture intents expect one quick shot.
+    private fun isPhotonNightSupported(lensFacing: Int): Boolean {
+        if (mActivity.javaClass != MainActivity::class.java) return false
+        if ("arm64-v8a" !in Build.SUPPORTED_64_BIT_ABIS) return false
+
+        val cameraInfo = try {
+            cameraProvider?.getCameraInfo(
+                CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            )
+        } catch (exception: IllegalArgumentException) {
+            Log.w(TAG, "Unable to resolve camera info for the night mode check", exception)
+            null
+        } ?: return false
+
+        return ImageCapture.OUTPUT_FORMAT_RAW in
+                ImageCapture.getImageCaptureCapabilities(cameraInfo).supportedOutputFormats
+    }
+
+    // Whether the bound camera takes night photos through PhotonCamera
+    var isPhotonNight = false
+        private set
+
     // probeOnMiss is false because tab refreshes must never pay for a vendor probe on the main
     // thread (see loadTabs); an unprobed mode is left out of the tabs for now, exactly like a
     // transiently-failed probe always was, and comes back on the refresh that follows its probe.
@@ -2326,7 +2374,10 @@ class CamConfig(private val mActivity: MainActivity) {
                 CameraMode.QR_SCAN -> mActivity !is SecureMainActivity
                 else -> {
                     check(it.extensionMode != ExtensionMode.NONE)
-                    isExtensionUsable(
+                    (it == CameraMode.NIGHT && (
+                            isPhotonNightSupported(CameraSelector.LENS_FACING_BACK) ||
+                                    isPhotonNightSupported(CameraSelector.LENS_FACING_FRONT)
+                            )) || isExtensionUsable(
                         FRONT_CAMERA_SELECTOR, CameraSelector.LENS_FACING_FRONT,
                         it.extensionMode, probeOnMiss = false
                     ) || isExtensionUsable(

@@ -204,6 +204,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                 mActivity.showMessage(
                     getString(R.string.four_by_three_unsupported_in_video)
                 )
+            } else if (camConfig.isPhotonNight) {
+                updateAspectRatioToggle(is16by9 = false)
+                mActivity.showMessage(getString(R.string.night_is_four_by_three))
             } else {
                 camConfig.toggleAspectRatio()
                 updateAspectRatioToggle(camConfig.aspectRatio == AspectRatio.RATIO_16_9)

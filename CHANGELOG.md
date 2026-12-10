@@ -2,6 +2,15 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.5.0
+
+First version of night mode through the PhotonCamera engine. Not yet verified on a device.
+
+- A "Night" tab appears on cameras that can capture RAW and have no vendor night extension (arm64 only; not in lock screen or capture-for-another-app sessions).
+- The shutter takes 8 RAW frames, which PhotonCamera's HDRX pipeline aligns, merges and renders to one JPEG. Hold the phone still until the processing message appears.
+- Night photos are 4:3, at 1x zoom, without flash and without Ultra HDR. Exposure is the camera's own auto exposure; there is no longer-exposure bracketing yet.
+- If processing fails, a dialog offers the details to copy.
+
 ## v1.4.0
 
 PhotonCamera engine is now inside the app. It does not process photos yet: this release only checks that it starts on the device.

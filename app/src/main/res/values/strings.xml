@@ -247,4 +247,9 @@
     <string name="invalid_photo_quality_value">Invalid value set for photo quality</string>
     <string name="photon_self_test">Photon engine test</string>
     <string name="photon_self_test_running">Testing…</string>
+    <string name="night_hold_still">Night mode: hold still</string>
+    <string name="night_processing">Processing night photo…</string>
+    <string name="night_busy">Still processing the last night photo</string>
+    <string name="night_failed">Night photo failed</string>
+    <string name="night_is_four_by_three">Night mode photos are always 4:3</string>
 </resources>

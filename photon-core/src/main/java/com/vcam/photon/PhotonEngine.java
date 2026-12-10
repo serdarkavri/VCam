@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 
@@ -36,20 +37,31 @@ import java.util.List;
  */
 public final class PhotonEngine {
 
-    /** One RAW_SENSOR frame of a burst. */
+    /**
+     * One RAW_SENSOR frame, already copied into the engine's native memory so the camera's
+     * image can be closed right away. Pass it to {@link #process} or {@link #release} it.
+     */
     public static final class Frame {
-        final ByteBuffer data;
-        final int rowStride;
-        final long timestampNs;
-        final long exposureTimeNs;
-        final int iso;
+        final ImageFrame image;
+        private long exposureTimeNs;
+        private int iso;
 
-        public Frame(ByteBuffer data, int rowStride, long timestampNs, long exposureTimeNs, int iso) {
-            this.data = data;
-            this.rowStride = rowStride;
-            this.timestampNs = timestampNs;
+        private Frame(ImageFrame image) {
+            this.image = image;
+        }
+
+        public long timestampNs() {
+            return image.timestamp;
+        }
+
+        /** The exposure the sensor reports for this frame. Required before processing. */
+        public void setExposure(long exposureTimeNs, int iso) {
             this.exposureTimeNs = exposureTimeNs;
             this.iso = iso;
+        }
+
+        public void release() {
+            if (image.buffer != null) image.close();
         }
     }
 
@@ -58,18 +70,14 @@ public final class PhotonEngine {
         final String cameraId;
         final CameraCharacteristics characteristics;
         final TotalCaptureResult result;
-        final int width;
-        final int height;
         final int rotationDegrees;
         final List<Frame> frames;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
-                     int width, int height, int rotationDegrees, List<Frame> frames) {
+                     int rotationDegrees, List<Frame> frames) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
-            this.width = width;
-            this.height = height;
             this.rotationDegrees = rotationDegrees;
             this.frames = frames;
         }
@@ -108,6 +116,19 @@ public final class PhotonEngine {
         return report.toString();
     }
 
+    /** Copies a RAW_SENSOR plane. {@link #init} must have run. */
+    @WorkerThread
+    public static Frame copyFrame(CameraCharacteristics characteristics, ByteBuffer plane,
+                                  int width, int height, int rowStride, long timestampNs) {
+        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+        ImageFrame image = new ImageFrame(plane, ImageFormat.RAW_SENSOR, width, rowStride, 0,
+                rowStride * height, cfa != null ? cfa : -1, false);
+        image.width = width;
+        image.height = height;
+        image.timestamp = timestampNs;
+        return new Frame(image);
+    }
+
     /**
      * Merges a RAW burst into one JPEG with Photon's HDRX pipeline.
      *
@@ -125,6 +146,7 @@ public final class PhotonEngine {
             settings.mCameraID = burst.cameraId;
             settings.selectedMode = CameraMode.NIGHT;
             settings.binning = false;
+            settings.ultraHdr = false;
             settings.frameCount = burst.frames.size();
             Allocator.binning = false;
 
@@ -156,29 +178,26 @@ public final class PhotonEngine {
     private static void prepareFrames(Burst burst, ArrayList<ImageFrame> frames,
                                       HashMap<Long, Double> exposures) {
         CameraCharacteristics characteristics = burst.characteristics;
-        Integer cfa = characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
         Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> isos = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         Integer analog = characteristics.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
 
-        IsoExpoSelector.fullpairs.clear();
-        for (Frame source : burst.frames) {
-            ImageFrame frame = new ImageFrame(source.data, ImageFormat.RAW_SENSOR, burst.width,
-                    source.rowStride, 0, source.rowStride * burst.height, cfa != null ? cfa : -1, false);
-            frame.width = burst.width;
-            frame.height = burst.height;
-            frame.timestamp = source.timestampNs;
-            frames.add(frame);
+        // HDRX sorts the frames by timestamp and then takes the exposure pairs by position.
+        ArrayList<Frame> ordered = new ArrayList<>(burst.frames);
+        ordered.sort(Comparator.comparingLong(Frame::timestampNs));
 
-            exposures.put(source.timestampNs, (double) source.exposureTimeNs * source.iso);
+        IsoExpoSelector.fullpairs.clear();
+        for (Frame frame : ordered) {
+            frames.add(frame.image);
+            exposures.put(frame.timestampNs(), (double) frame.exposureTimeNs * frame.iso);
             IsoExpoSelector.fullpairs.add(new IsoExpoSelector.ExpoPair(
-                    source.exposureTimeNs,
-                    times != null ? times.getLower() : source.exposureTimeNs,
-                    times != null ? times.getUpper() : source.exposureTimeNs,
-                    source.iso,
-                    isos != null ? isos.getLower() : source.iso,
-                    isos != null ? isos.getUpper() : source.iso,
-                    analog != null ? analog : source.iso));
+                    frame.exposureTimeNs,
+                    times != null ? times.getLower() : frame.exposureTimeNs,
+                    times != null ? times.getUpper() : frame.exposureTimeNs,
+                    frame.iso,
+                    isos != null ? isos.getLower() : frame.iso,
+                    isos != null ? isos.getUpper() : frame.iso,
+                    analog != null ? analog : frame.iso));
         }
     }
 

@@ -37,6 +37,8 @@ class ImageCapturer(val mActivity: MainActivity) {
 
     private var isCaptureButtonFaded = false
 
+    private val nightCapturer by lazy { NightCapturer(this) }
+
     private fun fadeCaptureButton() {
         // The shutter stops the recording a snapshot is taken from, so it stays live for one
         if (mActivity.videoCapturer.isRecording) return
@@ -81,6 +83,11 @@ class ImageCapturer(val mActivity: MainActivity) {
             return
         }
 
+        if (camConfig.isPhotonNight && nightCapturer.isProcessing) {
+            mActivity.showMessage(R.string.night_busy)
+            return
+        }
+
         val imageMetadata = ImageCapture.Metadata()
         imageMetadata.isReversedHorizontal = camConfig.lensFacing == CameraSelector.LENS_FACING_FRONT
                 && camConfig.saveImageAsPreviewed
@@ -112,8 +119,12 @@ class ImageCapturer(val mActivity: MainActivity) {
 
         currentImageSaver = imageSaver
 
-        imageCapture.takePicture(ImageSaver.imageCaptureCallbackExecutor, imageSaver)
         fadeCaptureButton()
+        if (camConfig.isPhotonNight) {
+            nightCapturer.capture(imageCapture, imageSaver)
+        } else {
+            imageCapture.takePicture(ImageSaver.imageCaptureCallbackExecutor, imageSaver)
+        }
     }
 
     fun cancelPendingCaptureRequest() {
@@ -172,6 +183,18 @@ class ImageCapturer(val mActivity: MainActivity) {
         if (mActivity.isStarted) {
             val msg = mActivity.getString(R.string.unable_to_capture_image_verbose, exception.imageCaptureError)
             showErrorDialog(msg, exception)
+        }
+    }
+
+    // The night burst was shot but could not be turned into a photo.
+    fun onNightProcessingError(exception: Throwable) {
+        Log.e(TAG, "night processing failed", exception)
+        mActivity.previewLoader.visibility = View.GONE
+
+        if (mActivity.isStarted) {
+            showErrorDialog(mActivity.getString(R.string.night_failed), exception)
+        } else {
+            mActivity.showMessage(R.string.night_failed)
         }
     }
 
