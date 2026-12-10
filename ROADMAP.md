@@ -28,7 +28,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 3.1 S25 Ultra'da CameraX Extensions (Gece/HDR/Portre/Otomatik) yok: sekmeler görünmüyor. Gece modunu kendimiz yazacağız.
 - [ ] 3.2 Çoklu kare yakalama + hizalama + birleştirme (NDK, C++/NEON)
 - [ ] 3.3 Ton eşleme, gürültü azaltma
-- [ ] 3.4 Uzun pozlama için Camera2 interop (süre/ISO)
+- [~] 3.4 Uzun pozlama için Camera2 interop (süre/ISO)
 
 ## Faz 4: Görüntü işleme
 - [ ] 4.1 RAW/DNG çekim
@@ -44,6 +44,6 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 6.0 Lisans GPLv3'e çevrildi (`LICENSE`, `NOTICE.md`), `photon/` git submodule (fork `serdarkavri/PhotonCamera`, dal `dev`)
 - [x] 6.1 Derleme kanıtı: `:photon-core` + `:photon-circularbar` kütüphane modülleri CI'da derleniyor (Java + NDK 27, yalnızca arm64-v8a, release AAR ~45 MB). Uygulama henüz bağlı değil
 - [x] 6.2 `com.vcam.photon.PhotonEngine` giriş noktası, `:app` bağlandı (v1.4.0). S25 Ultra'da "Photon engine test" OK
-- [~] 6.3 "Gece" sekmesi: CameraX RAW 8 kare + `TotalCaptureResult` → `PhotonEngine.process` (v1.5.0). Cihaz testi bekliyor. Eksik: uzun pozlama/bracketing (3.4), gyro verisi, yakınlaştırma
+- [~] 6.3 "Gece" sekmesi: CameraX RAW 8 kare + `TotalCaptureResult` → `PhotonEngine.process` (v1.5.0). v1.5.3 uzun pozlama + 15 kare (3.4), cihaz testi bekliyor. Eksik: bracketing, gyro verisi, yakınlaştırma
 - [ ] 6.4 Photon özellikleri tek tek: RAW/DNG, manuel/pro mod, galeri, cihaz profilleri
 - Güncelleme: `gh repo sync serdarkavri/PhotonCamera -b dev` sonra `git submodule update --remote photon`

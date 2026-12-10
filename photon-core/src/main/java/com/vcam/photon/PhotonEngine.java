@@ -17,6 +17,7 @@ import com.particlesdevs.photoncamera.capture.CaptureController;
 import com.particlesdevs.photoncamera.processing.ImageFrame;
 import com.particlesdevs.photoncamera.processing.ProcessingEventsListener;
 import com.particlesdevs.photoncamera.processing.encoder.ImageFormatConfig;
+import com.particlesdevs.photoncamera.processing.parameters.ExposureIndex;
 import com.particlesdevs.photoncamera.processing.parameters.FrameNumberSelector;
 import com.particlesdevs.photoncamera.processing.parameters.IsoExpoSelector;
 import com.particlesdevs.photoncamera.processing.processor.HdrxProcessor;
@@ -66,6 +67,17 @@ public final class PhotonEngine {
         }
     }
 
+    /** A manual exposure for the frames of a burst. */
+    public static final class Exposure {
+        public final long timeNs;
+        public final int iso;
+
+        private Exposure(long timeNs, int iso) {
+            this.timeNs = timeNs;
+            this.iso = iso;
+        }
+    }
+
     /** A RAW burst from one camera, with the metadata of one of its frames. */
     public static final class Burst {
         final String cameraId;
@@ -85,8 +97,39 @@ public final class PhotonEngine {
     }
 
     private static final Object PROCESSING_LOCK = new Object();
+    // PhotonCamera's handheld night limits (private constants of IsoExpoSelector).
+    private static final long SHUTTER_RAMP_START_NS = ExposureIndex.sec / 8;
+    private static final long LONGEST_SHUTTER_NS = ExposureIndex.sec / 3;
+    private static final double SHUTTER_RAMP_STOPS = 4.0;
 
     private PhotonEngine() {
+    }
+
+    /**
+     * The exposure PhotonCamera's handheld night mode uses for a scene that auto exposure metered
+     * at this time and ISO: about the same total, with a longer shutter and a lower ISO, so that
+     * the sensor collects the light instead of amplifying a short shot.
+     */
+    public static Exposure nightExposure(CameraCharacteristics characteristics,
+                                         long meteredTimeNs, int meteredIso) {
+        Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        Range<Integer> isos = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        Integer analog = characteristics.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
+        if (times == null || isos == null || analog == null) {
+            return new Exposure(meteredTimeNs, meteredIso);
+        }
+
+        // The steps of IsoExpoSelector.GenerateExpoPair in night mode. That method reads the
+        // metering from Photon's own camera controller, so it cannot be called from here.
+        IsoExpoSelector.ExpoPair pair = new IsoExpoSelector.ExpoPair(
+                meteredTimeNs, times.getLower(), times.getUpper(),
+                meteredIso, isos.getLower(), isos.getUpper(), analog);
+        pair.normalizeiso100();
+        pair.applyShutterPriorityCurve(SHUTTER_RAMP_START_NS, LONGEST_SHUTTER_NS, SHUTTER_RAMP_STOPS);
+        if (pair.normalizedIso() >= 12700.0 / 7000.0) pair.ReduceIso();
+        pair.capExposurePreservingEnergy(LONGEST_SHUTTER_NS);
+        pair.denormalizeSystem();
+        return new Exposure(pair.exposure, pair.iso);
     }
 
     /** Loads settings and device profiles and starts compiling the Vulkan pipelines. */

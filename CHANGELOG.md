@@ -2,6 +2,12 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.5.3
+
+- Night mode: dark scenes came out nearly black. The burst used the camera's auto exposure (a short shutter at very high ISO); it now uses PhotonCamera's night exposure, with a shutter of up to 1/3 s and a lower ISO.
+- Night mode: 15 frames instead of 8. One more frame is shot first to measure the scene, so capture takes a few seconds; hold the phone still until the processing message appears.
+- Not verified on a device yet. There is still no gyro data, so a shaky first frame can soften the result.
+
 ## v1.5.2
 
 - Night mode: photos came out grey. PhotonCamera's settings defaults were never written inside Vcam, so saturation was 0, the sensor colour layout was forced to RGGB and noise reduction was off. The defaults are written when the engine starts.

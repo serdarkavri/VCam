@@ -6,8 +6,10 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.util.Log
+import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -21,11 +23,13 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 private const val TAG = "NightCapturer"
-private const val BURST_FRAMES = 8
+// What PhotonCamera shoots by default
+private const val BURST_FRAMES = 15
 
 /**
- * Night mode on cameras without a vendor night extension: a burst of RAW frames, merged by the
- * PhotonCamera engine into one JPEG, which then goes through the usual [ImageSaver].
+ * Night mode on cameras without a vendor night extension: a burst of RAW frames with a long
+ * shutter, merged by the PhotonCamera engine into one JPEG, which then goes through the usual
+ * [ImageSaver].
  */
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 class NightCapturer(private val capturer: ImageCapturer) {
@@ -64,6 +68,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
     private class Shot(
         val imageCapture: ImageCapture,
         val saver: ImageSaver,
+        val control: Camera2CameraControl,
         val cameraId: String,
         val characteristics: CameraCharacteristics,
     ) {
@@ -87,6 +92,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
             Shot(
                 imageCapture,
                 saver,
+                Camera2CameraControl.from(camera.cameraControl),
                 Camera2CameraInfo.from(camera.cameraInfo).cameraId,
                 Camera2Interop.getCameraCharacteristics(camera.cameraInfo),
             )
@@ -101,35 +107,64 @@ class NightCapturer(private val capturer: ImageCapturer) {
         activity.showMessage(R.string.night_hold_still)
 
         // RAW frames ignore digital zoom, so show what will really be captured
-        camera.cameraControl.setZoomRatio(1f).addListener({ takeFrame(shot) }, mainExecutor)
+        camera.cameraControl.setZoomRatio(1f).addListener({ meter(shot) }, mainExecutor)
     }
 
-    private fun takeFrame(shot: Shot) {
-        if (shot.saver.isCancelled) {
-            shot.release()
+    /** One auto exposed frame to learn how dark the scene is. It is not part of the burst. */
+    private fun meter(shot: Shot) {
+        shoot(shot) { image ->
+            val timestamp = image.use { it.imageInfo.timestamp }
+            val result = captureResults.await(timestamp)
+            val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
+            mainExecutor.execute { expose(shot, timeNs, iso) }
+        }
+    }
+
+    /** Fixes the exposure for the burst, then shoots it. */
+    private fun expose(shot: Shot, meteredTimeNs: Long?, meteredIso: Int?) {
+        if (shot.saver.isCancelled) return
+
+        if (meteredTimeNs == null || meteredIso == null) {
+            Log.w(TAG, "no metering data, shooting with auto exposure")
+            takeFrame(shot)
             return
         }
 
+        val exposure = PhotonEngine.nightExposure(shot.characteristics, meteredTimeNs, meteredIso)
+        Log.d(TAG, "metered $meteredTimeNs ns ISO $meteredIso, " +
+                "burst ${exposure.timeNs} ns ISO ${exposure.iso}")
+
+        // Stays on the camera, preview included, until it is cleared
+        val options = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF,
+            )
+            .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure.timeNs)
+            .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, exposure.iso)
+            .build()
+        shot.control.setCaptureRequestOptions(options)
+            .addListener({ takeFrame(shot) }, mainExecutor)
+    }
+
+    private fun restoreAutoExposure(shot: Shot) {
+        shot.control.clearCaptureRequestOptions()
+    }
+
+    private fun abandon(shot: Shot) {
+        restoreAutoExposure(shot)
+        shot.release()
+    }
+
+    private fun shoot(shot: Shot, onImage: (ImageProxy) -> Unit) {
         shot.imageCapture.takePicture(
             ImageSaver.imageCaptureCallbackExecutor,
             object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) {
-                    val rotation = image.imageInfo.rotationDegrees
-                    val copy = runCatching {
-                        image.use {
-                            val plane = it.planes[0]
-                            PhotonEngine.copyFrame(
-                                shot.characteristics, plane.buffer, it.width, it.height,
-                                plane.rowStride, it.imageInfo.timestamp,
-                            )
-                        }
-                    }
-                    mainExecutor.execute { onFrame(shot, copy, rotation) }
-                }
+                override fun onCaptureSuccess(image: ImageProxy) = onImage(image)
 
                 override fun onError(exception: ImageCaptureException) {
                     mainExecutor.execute {
-                        shot.release()
+                        abandon(shot)
                         if (!shot.saver.isCancelled) capturer.onCaptureError(exception)
                     }
                 }
@@ -137,9 +172,30 @@ class NightCapturer(private val capturer: ImageCapturer) {
         )
     }
 
+    private fun takeFrame(shot: Shot) {
+        if (shot.saver.isCancelled) {
+            abandon(shot)
+            return
+        }
+
+        shoot(shot) { image ->
+            val rotation = image.imageInfo.rotationDegrees
+            val copy = runCatching {
+                image.use {
+                    val plane = it.planes[0]
+                    PhotonEngine.copyFrame(
+                        shot.characteristics, plane.buffer, it.width, it.height,
+                        plane.rowStride, it.imageInfo.timestamp,
+                    )
+                }
+            }
+            mainExecutor.execute { onFrame(shot, copy, rotation) }
+        }
+    }
+
     private fun onFrame(shot: Shot, copy: Result<PhotonEngine.Frame>, rotation: Int) {
         val frame = copy.getOrElse {
-            shot.release()
+            abandon(shot)
             capturer.onCaptureError(
                 ImageCaptureException(ImageCapture.ERROR_UNKNOWN, "Unable to copy a RAW frame", it)
             )
@@ -149,13 +205,14 @@ class NightCapturer(private val capturer: ImageCapturer) {
         shot.rotationDegrees = rotation
 
         when {
-            shot.saver.isCancelled -> shot.release()
+            shot.saver.isCancelled -> abandon(shot)
             shot.frames.size < BURST_FRAMES -> takeFrame(shot)
             else -> process(shot)
         }
     }
 
     private fun process(shot: Shot) {
+        restoreAutoExposure(shot)
         isProcessing = true
         capturer.onCaptureSuccess()
         activity.showMessage(R.string.night_processing)
