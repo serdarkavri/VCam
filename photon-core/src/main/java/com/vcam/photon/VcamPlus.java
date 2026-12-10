@@ -27,16 +27,16 @@ public final class VcamPlus {
     private static final String LOOK_KEY = "pref_tunable_initial_postlut";
     private static final String LOOK_PREFIX = "vcamplus_";
     // Part of the file name: raise it when a curve or a colour constant changes
-    private static final int LOOK_VERSION = 2;
+    private static final int LOOK_VERSION = 3;
     // Photon's tiled table: 8 x 8 tiles of 64 x 64, one tile per blue level
     private static final int TILES = 8;
     private static final int LEVELS = 64;
 
     // Output brightness for input brightness. Measured on the S25 Ultra, Photon's photos against
-    // the stock camera's of the same scene: Photon lifts the shadows and, on the front camera, the
-    // bright midtones such as a face. The rear camera goes only half of the way in the shadows.
-    private static final int[] FRONT_TONE_IN = {0, 16, 40, 72, 112, 144, 176, 200, 232, 255};
-    private static final int[] FRONT_TONE_OUT = {0, 3, 18, 59, 99, 128, 163, 189, 230, 255};
+    // the stock camera's of the same scene. The front camera's blacks stop a little above zero, so
+    // that the weave of black cloth stays readable. The rear camera goes only half of the way.
+    private static final int[] FRONT_TONE_IN = {0, 16, 32, 48, 72, 112, 144, 176, 200, 232, 255};
+    private static final int[] FRONT_TONE_OUT = {0, 10, 21, 34, 61, 98, 127, 163, 193, 236, 255};
     private static final int[] REAR_TONE_IN = {0, 40, 72, 112, 160, 210, 255};
     private static final int[] REAR_TONE_OUT = {0, 31, 63, 106, 157, 210, 255};
     // Front camera only: Photon's whites lean to green and its skin to a cool pink
@@ -45,14 +45,32 @@ public final class VcamPlus {
     // Less blue again in the oranges of skin, in full from this much more red than green
     private static final float FRONT_SKIN_BLUE = 0.975f;
     private static final float SKIN_FROM = 0.2f;
+    // The warming above is for lit colours: none below the first brightness, all above the second
+    private static final float LIT_FROM = 0.25f;
+    private static final float LIT_UP_TO = 0.55f;
+    // Skin by hue in degrees and by saturation, fading in and out between the pairs of values
+    private static final float[] SKIN_HUES = {2, 12, 38, 52};
+    private static final float SKIN_VIVIDNESS_FROM = 0.10f;
+    private static final float SKIN_VIVIDNESS_UP_TO = 0.22f;
+    // Shadowed skin turns olive: a little more red and blue move it towards peach
+    private static final float SHADOWED_SKIN_RED = 1.03f;
+    private static final float SHADOWED_SKIN_BLUE = 1.08f;
+    // Lips and other soft reds, not strong ones such as red cloth: less colour, and less blue
+    private static final float[] LIP_HUES = {-30, -8, 6, 16};
+    private static final float[] LIP_VIVIDNESS = {0.30f, 0.45f, 0.65f, 0.80f};
+    private static final float LIP_SATURATION = 0.73f;
+    private static final float LIP_BLUE = 0.93f;
     private static final float FRONT_SATURATION = 0.92f;
     // Strong colours keep nearly all of theirs
     private static final float FRONT_VIVID_SATURATION = 0.97f;
     private static final float MUTED_UP_TO = 0.45f;
     private static final float VIVID_FROM = 0.80f;
-    // Black cloth comes out greenish: colour fades below this brightness, down to this share
+    // Black cloth comes out greenish: colour fades below this brightness, except in skin
     private static final float SHADOWS_BELOW = 0.30f;
-    private static final float SHADOW_SATURATION = 0.35f;
+    private static final float SHADOW_SATURATION = 0.2f;
+    // Bright skin and window light lose colour gradually towards white
+    private static final float HIGHLIGHTS_FROM = 0.72f;
+    private static final float HIGHLIGHT_SATURATION = 0.65f;
     // Photon's local Laplacian filter on the front camera: more of the contrast of face contours
     // and folds of cloth, and less flattening of large differences. Photon's own are 0.2, 0, 0.
     private static final String[][] FRONT_LOCAL_CONTRAST = {
@@ -181,25 +199,7 @@ public final class VcamPlus {
     private static void look(boolean front, float[] rgb) {
         float luma = luma(rgb);
         if (luma <= 0) return;
-        if (front) {
-            rgb[0] *= FRONT_RED;
-            rgb[2] *= FRONT_BLUE;
-            if (rgb[0] > rgb[1] && rgb[1] >= rgb[2]) {
-                float skin = Math.min(1, (rgb[0] - rgb[1]) / rgb[0] / SKIN_FROM);
-                rgb[2] *= 1 - (1 - FRONT_SKIN_BLUE) * skin;
-            }
-            scale(rgb, luma / luma(rgb));
-
-            float highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
-            float lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
-            float vividness = ((highest - lowest) / highest - MUTED_UP_TO)
-                    / (VIVID_FROM - MUTED_UP_TO);
-            float saturation = FRONT_SATURATION + (FRONT_VIVID_SATURATION - FRONT_SATURATION)
-                    * Math.max(0, Math.min(1, vividness));
-            saturation *= SHADOW_SATURATION
-                    + (1 - SHADOW_SATURATION) * Math.min(1, luma / SHADOWS_BELOW);
-            for (int i = 0; i < 3; i++) rgb[i] = luma + saturation * (rgb[i] - luma);
-        }
+        if (front) frontColour(rgb, luma);
 
         float toned = front
                 ? tone(FRONT_TONE_IN, FRONT_TONE_OUT, luma)
@@ -212,6 +212,57 @@ public final class VcamPlus {
             float keep = Math.max(0, (1 - toned) / (highest - toned));
             for (int i = 0; i < 3; i++) rgb[i] = toned + keep * (rgb[i] - toned);
         }
+    }
+
+    // Hue and saturation of one colour of the front camera. Its brightness stays.
+    private static void frontColour(float[] rgb, float luma) {
+        float highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
+        float lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
+        float vividness = (highest - lowest) / highest;
+        // Skin and lips are among the colours with red as their strongest channel
+        float skin = 0;
+        float lips = 0;
+        if (rgb[0] == highest && highest > lowest) {
+            float hue = 60 * (rgb[1] - rgb[2]) / (highest - lowest);
+            skin = within(SKIN_HUES, hue)
+                    * smooth(SKIN_VIVIDNESS_FROM, SKIN_VIVIDNESS_UP_TO, vividness);
+            lips = within(LIP_HUES, hue) * within(LIP_VIVIDNESS, vividness);
+        }
+        float lit = smooth(LIT_FROM, LIT_UP_TO, luma);
+
+        rgb[0] *= 1 + (FRONT_RED - 1) * lit;
+        rgb[2] *= 1 + (FRONT_BLUE - 1) * lit;
+        if (rgb[0] > rgb[1] && rgb[1] >= rgb[2]) {
+            float orange = Math.min(1, (rgb[0] - rgb[1]) / rgb[0] / SKIN_FROM);
+            rgb[2] *= 1 - (1 - FRONT_SKIN_BLUE) * orange * lit;
+        }
+        float shadowedSkin = skin * (1 - lit);
+        rgb[0] *= 1 + (SHADOWED_SKIN_RED - 1) * shadowedSkin;
+        rgb[2] *= 1 + (SHADOWED_SKIN_BLUE - 1) * shadowedSkin;
+        rgb[2] *= 1 - (1 - LIP_BLUE) * lips;
+        scale(rgb, luma / luma(rgb));
+
+        highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
+        lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
+        float vivid = ((highest - lowest) / highest - MUTED_UP_TO) / (VIVID_FROM - MUTED_UP_TO);
+        float saturation = FRONT_SATURATION + (FRONT_VIVID_SATURATION - FRONT_SATURATION)
+                * Math.max(0, Math.min(1, vivid));
+        saturation *= 1 - (1 - LIP_SATURATION) * lips;
+        float shadow = (1 - SHADOW_SATURATION) * Math.max(0, 1 - luma / SHADOWS_BELOW);
+        saturation *= 1 - shadow * (1 - skin);
+        saturation *= 1 - (1 - HIGHLIGHT_SATURATION) * smooth(HIGHLIGHTS_FROM, 1, luma);
+        for (int i = 0; i < 3; i++) rgb[i] = luma + saturation * (rgb[i] - luma);
+    }
+
+    // 0 up to the first value, 1 from the second, a smooth step between them
+    private static float smooth(float from, float to, float value) {
+        float t = Math.max(0, Math.min(1, (value - from) / (to - from)));
+        return t * t * (3 - 2 * t);
+    }
+
+    // 1 between the middle two values, falling to 0 at the outer ones
+    private static float within(float[] edges, float value) {
+        return smooth(edges[0], edges[1], value) * (1 - smooth(edges[2], edges[3], value));
     }
 
     // The curve through the points, straight between them

@@ -2,6 +2,19 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.18.0
+
+VcamPlus ön kamera, v1.17.0 çekimi ile stok Samsung'un aynı sahnesinden ölçülerek:
+
+- Siyahlar artık ezilmiyor: en koyu %1'in parlaklığı 3 idi (Samsung 10), hesapta 9. Kazak örgüsü ve göz içi okunur kalır.
+- Gölgedeki cilt (çene altı, boyun) zeytinimsi tondan şeftaliye kaydırıldı; gölge renk soldurma artık cilde uygulanmaz.
+- Dudak ve yumuşak kırmızılar daha az doygun.
+- Parlak alanlarda (alın, pencere ışığı) renk beyaza doğru kademeli solar.
+- Renk lekesi gürültüsü ve keskinleştirme değişmedi: ölçümde renk lekesi Samsung'dan az.
+- Yüz öncelikli pozlama eklenmedi (ROADMAP 11.6).
+- Arka kamera profili değişmedi.
+- Yeni görünüm mevcut çekim üzerinde hesaplandı; cihazda henüz doğrulanmadı.
+
 ## v1.17.0
 
 - Normal fotoğraf modu: ayar panelinde "Lock white balance" anahtarı. Otomatik beyaz dengesini o anki değerde kilitler. Kaydedilmez; kamera, lens yönü veya mod değişince kapanır.
