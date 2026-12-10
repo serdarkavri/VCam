@@ -21,10 +21,13 @@ struct Pyramid {
 
 Pyramid buildPyramid(const uint16_t *frame, int width, int height);
 
-// Shift of one tile in pixels of level 0: two mosaic pixels each, so colours stay in place
+// Shift of one tile in pixels of level 0: two mosaic pixels each, so colours stay in place. The
+// fractions, within half a pixel, are left to the merge, which moves the tile by its phase.
 struct Shift {
     int16_t x = 0;
     int16_t y = 0;
+    float fx = 0;
+    float fy = 0;
 };
 
 // Level 0 tiles are 16x16 every 8 pixels, the first at -8, as the merge cuts them

@@ -131,6 +131,9 @@ object VcamBurstEngine : BurstEngine<VcamFrame> {
     // Longest handheld frame at a 24 mm equivalent focal length
     private const val NIGHT_LONGEST_NS = 200_000_000.0
     private const val PHOTO_LONGEST_NS = 66_000_000.0
+    // The front camera has no optical stabilisation and a face moves: no slower than the preview
+    private const val FRONT_NIGHT_LONGEST_NS = 66_000_000.0
+    private const val FRONT_PHOTO_LONGEST_NS = 33_333_333.0
     private const val PHOTO_FEWEST_FRAMES = 8
     // PhotoFoto takes all frames from this ISO up, fewer below
     private const val PHOTO_ALL_FRAMES_ISO = 1600.0
@@ -151,9 +154,11 @@ object VcamBurstEngine : BurstEngine<VcamFrame> {
             ?: Range(100, 3200)
         val timeRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
             ?: Range(100_000L, 250_000_000L)
+        val front = characteristics.get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_FRONT
         val handheld = when (style) {
-            BurstStyle.NIGHT -> NIGHT_LONGEST_NS
-            BurstStyle.PHOTO -> PHOTO_LONGEST_NS
+            BurstStyle.NIGHT -> if (front) FRONT_NIGHT_LONGEST_NS else NIGHT_LONGEST_NS
+            BurstStyle.PHOTO -> if (front) FRONT_PHOTO_LONGEST_NS else PHOTO_LONGEST_NS
         } * min(focalScale(characteristics, zoom), 1.0)
         val longest = min(handheld, timeRange.upper.toDouble())
         // The light the camera metered, spent on the longest shutter the hand allows

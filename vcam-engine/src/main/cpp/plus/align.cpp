@@ -54,14 +54,38 @@ float distance(const Gray &ref, const Gray &alt, int x0, int y0, int size, int d
     return sum;
 }
 
+// Sum of squared differences, as distance() but smooth enough to fit a parabola to
+float squared(const Gray &ref, const Gray &alt, int x0, int y0, int size, int dx, int dy) {
+    float sum = 0;
+    for (int y = 0; y < size; y++) {
+        const int ry = std::clamp(y0 + y, 0, ref.height - 1);
+        const int ay = std::clamp(y0 + y + dy, 0, alt.height - 1);
+        for (int x = 0; x < size; x++) {
+            const float d = ref.at(std::clamp(x0 + x, 0, ref.width - 1), ry) -
+                            alt.at(std::clamp(x0 + x + dx, 0, alt.width - 1), ay);
+            sum += d * d;
+        }
+    }
+    return sum;
+}
+
+// Where the parabola through three distances one pixel apart is lowest, within half a pixel
+float vertex(float before, float at, float after) {
+    const float curvature = before + after - 2 * at;
+    if (!(curvature > 0)) return 0;
+    return std::clamp((before - after) / (2 * curvature), -0.5f, 0.5f);
+}
+
 struct Grid {
     std::vector<Shift> shifts;
     int columns = 0;
     int rows = 0;
 };
 
-// One level: the best of the coarser level's nearby shifts, then a search around it
-Grid alignLevel(const Gray &ref, const Gray &alt, const Grid *coarser, int size, int radius) {
+// One level: the best of the coarser level's nearby shifts, then a search around it; on the
+// finest level, also the fraction of a pixel
+Grid alignLevel(const Gray &ref, const Gray &alt, const Grid *coarser, int size, int radius,
+                bool subpixel = false) {
     const int stride = size / 2;
     Grid grid;
     grid.columns = (ref.width + stride - 1) / stride + 1;
@@ -111,8 +135,16 @@ Grid alignLevel(const Gray &ref, const Gray &alt, const Grid *coarser, int size,
                     }
                 }
             }
-            grid.shifts[static_cast<size_t>(ty) * grid.columns + tx] = {
-                    static_cast<int16_t>(bestX), static_cast<int16_t>(bestY)};
+            Shift &shift = grid.shifts[static_cast<size_t>(ty) * grid.columns + tx];
+            shift.x = static_cast<int16_t>(bestX);
+            shift.y = static_cast<int16_t>(bestY);
+            if (subpixel) {
+                const float at = squared(ref, alt, x0, y0, size, bestX, bestY);
+                shift.fx = vertex(squared(ref, alt, x0, y0, size, bestX - 1, bestY), at,
+                                  squared(ref, alt, x0, y0, size, bestX + 1, bestY));
+                shift.fy = vertex(squared(ref, alt, x0, y0, size, bestX, bestY - 1), at,
+                                  squared(ref, alt, x0, y0, size, bestX, bestY + 1));
+            }
         }
     });
     return grid;
@@ -142,7 +174,7 @@ Pyramid buildPyramid(const uint16_t *frame, int width, int height) {
 std::vector<Shift> align(const Pyramid &reference, const Pyramid &alternate) {
     const Grid coarse = alignLevel(reference.level[2], alternate.level[2], nullptr, 16, 4);
     const Grid middle = alignLevel(reference.level[1], alternate.level[1], &coarse, 16, 2);
-    Grid fine = alignLevel(reference.level[0], alternate.level[0], &middle, 16, 2);
+    Grid fine = alignLevel(reference.level[0], alternate.level[0], &middle, 16, 2, true);
     return std::move(fine.shifts);
 }
 

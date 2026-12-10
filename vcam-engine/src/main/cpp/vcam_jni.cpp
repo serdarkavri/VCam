@@ -113,7 +113,8 @@ Java_com_vcam_engine_VcamEngine_nativeFreeFrame(JNIEnv *, jclass, jlong frame) {
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray frames,
                                               jintArray ints, jfloatArray floats,
-                                              jfloatArray shading, jobject bitmap) {
+                                              jfloatArray shading, jintArray viewfinder,
+                                              jobject bitmap) {
     const jsize count = env->GetArrayLength(frames);
     std::vector<jlong> handles(count);
     env->GetLongArrayRegion(frames, 0, count, handles.data());
@@ -175,6 +176,13 @@ Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray fr
     params.mirror = i[kMirror];
     params.style = i[kStyle];
 
+    // Only VCam Engine+ follows the viewfinder
+    std::vector<jint> seen;
+    if (viewfinder != nullptr && i[kPlus] != 0) {
+        seen.resize(env->GetArrayLength(viewfinder));
+        env->GetIntArrayRegion(viewfinder, 0, static_cast<jsize>(seen.size()), seen.data());
+    }
+
     AndroidBitmapInfo info{};
     if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
         info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
@@ -197,8 +205,9 @@ Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray fr
             vcamplus::Merged merged;
             const bool done = vcamplus::merge(params, pointers.data(), count, merged);
             owner.release();
+            const vcamplus::Look look{seen.data(), static_cast<int>(seen.size())};
             if (done && vcamplus::finish(params, merged, static_cast<uint8_t *>(pixels),
-                                         info.stride, report)) {
+                                         info.stride, report, look)) {
                 result = 0;
             }
         } catch (const std::bad_alloc &) {
@@ -228,5 +237,6 @@ Java_com_vcam_engine_VcamEngine_nativeProcess(JNIEnv *env, jclass, jlongArray fr
         << "/" << report.neutral[2] << std::setprecision(2) << ", exposure "
         << report.exposure_stops << " EV, merge " << std::setprecision(0) << report.merge_ms
         << " ms, develop " << report.develop_ms << " ms";
+    if (!seen.empty()) out << ", viewfinder " << seen.size() << " px";
     return env->NewStringUTF(out.str().c_str());
 }

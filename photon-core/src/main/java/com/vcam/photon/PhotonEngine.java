@@ -142,6 +142,9 @@ public final class PhotonEngine {
     private static final long NIGHT_LONGEST_NS = ExposureIndex.sec / 3;
     private static final long PHOTO_RAMP_START_NS = ExposureIndex.sec / 30;
     private static final long PHOTO_LONGEST_NS = ExposureIndex.sec / 15;
+    // The front camera has no optical stabilization and a face moves: its longest shutters
+    private static final long FRONT_NIGHT_LONGEST_NS = ExposureIndex.sec / 10;
+    private static final long FRONT_PHOTO_LONGEST_NS = ExposureIndex.sec / 30;
     private static final double SHUTTER_RAMP_STOPS = 4.0;
     // Photo mode spends less of the ISO range before it trades ISO for shutter
     private static final double NIGHT_ISO_SCALE = 7000.0;
@@ -180,14 +183,18 @@ public final class PhotonEngine {
                 meteredTimeNs, times.getLower(), times.getUpper(),
                 meteredIso, isos.getLower(), isos.getUpper(), analog);
         pair.normalizeiso100();
+        Integer facing = characteristics.get(CameraCharacteristics.LENS_FACING);
+        boolean front = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
         if (style == Style.NIGHT) {
-            pair.applyShutterPriorityCurve(NIGHT_RAMP_START_NS, NIGHT_LONGEST_NS, SHUTTER_RAMP_STOPS);
+            long longest = front ? FRONT_NIGHT_LONGEST_NS : NIGHT_LONGEST_NS;
+            pair.applyShutterPriorityCurve(Math.min(NIGHT_RAMP_START_NS, longest), longest,
+                    SHUTTER_RAMP_STOPS);
             if (pair.normalizedIso() >= 12700.0 / NIGHT_ISO_SCALE) pair.ReduceIso();
-            pair.capExposurePreservingEnergy(NIGHT_LONGEST_NS);
+            pair.capExposurePreservingEnergy(longest);
         } else {
             // A longer lens shakes more: the reciprocal rule from a 24 mm baseline
             double scale = Math.min(focalScale(characteristics, zoom), 1.0);
-            long longest = (long) (PHOTO_LONGEST_NS * scale);
+            long longest = (long) ((front ? FRONT_PHOTO_LONGEST_NS : PHOTO_LONGEST_NS) * scale);
             long rampStart = Math.min((long) (PHOTO_RAMP_START_NS * scale), longest);
             pair.applyShutterPriorityCurve(rampStart, longest, SHUTTER_RAMP_STOPS);
             if (pair.normalizedIso() >= 12700.0 / PHOTO_ISO_SCALE) pair.ReduceIso();

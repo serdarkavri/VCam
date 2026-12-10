@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.15.0
+
+Cihazdaki ilk karşılaştırma çekimlerine göre: VCam Engine+ fotoğrafları vizöre ve stok kameraya göre aşırı parlak, soluk ve yumuşaktı, gece gölgeleri mora kaçıyordu; ön kamerada bulanıklık vardı.
+
+- VCam Engine+ artık deklanşör anındaki vizör karesinin parlaklığını, kontrastını ve renklerini fotoğrafa taşır (eğimi sınırlı ton eğrisi, renk ortalaması ve doygunluk eşlemesi). Gece modunda vizör çok karanlıksa gölgeler bir miktar açılır. "Vcam white balance" açıksa yalnız tonlar eşlenir.
+- Mor gölgeler: siyahın altındaki gürültü artık sıfıra kırpılmaz; çok karanlık bölgelerde renk griye çekilir.
+- Daha yumuşak yerel ton eşleme (pozlama kaynaştırma aralığı daraltıldı), vizör yoksa kameranın pozlamasına daha yakın kalınır.
+- Doku: hizalama artık piksel altı (frekans uzayında faz kaydırma), gündüz uzamsal gürültü azaltma hafifletildi, keskinleştirme güçlendirildi.
+- Ön kamerada burst pozu en çok 1/30 s (gece: Vcam 1/15, Photon 1/10); önceden ~1/16 s idi ve el/yüz hareketi bulanıklık yapıyordu. Photon motorunu da kapsar.
+- Bu sürümdeki görüntü değişiklikleri sentetik testlerle denetlendi; gerçek kamerada henüz doğrulanmadı.
+
 ## v1.14.0
 
 - VCam Engine+ çekirdeği (saf C++, `vcam-engine/src/main/cpp/plus/`): gri piramitte kabadan inceye parça hizalama; HDR+ makalesindeki (Hasinoff ve ark., 2016) frekans uzayı birleştirme (16x16 karo FFT, zamansal Wiener, kalan gürültüye göre uzamsal Wiener); yönlü demosaic; pozlama kaynaştırma ile yerel ton eşleme; kenar korumalı renk gürültüsü azaltma; hale sınırlı unsharp mask. Çok çekirdek, NEON'a vektörleşen döngüler (`-O3 -ffast-math -fno-finite-math-only`). `timothybrooks/hdr-plus` (MIT) başvuru olarak incelendi, kodu kopyalanmadı.

@@ -104,6 +104,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
     ) {
         // A low latency shot falls back to waiting for CameraX once
         var retried = false
+        // What the viewfinder showed at the shutter press, for VCam Engine+
+        var viewfinder: IntArray? = null
     }
 
     private val activity = capturer.mActivity
@@ -211,6 +213,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
+        if (shot.vcam && capturer.camConfig.vcamPlusEnabled) {
+            shot.viewfinder = activity.viewfinderPixels()
+        }
         activity.startBurstAnimation()
         capturer.camConfig.releaseCamera()
         if (shot.lowLatency) {
@@ -429,6 +434,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
             )
             // Both on: Engine+ it is
             burst.plus = capturer.camConfig.vcamPlusEnabled
+            burst.viewfinder = shot.viewfinder
             val engine = if (burst.plus) "VCam Engine+" else "Vcam Engine"
             val bitmap = Bitmap.createBitmap(
                 burst.outputWidth(), burst.outputHeight(), Bitmap.Config.ARGB_8888,

@@ -83,4 +83,5 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [ ] 10.4 Vulkan GPU: birleştirme ve son işleme compute shader'larda
 - [ ] 10.5 Ultra HDR çıktı (gain map), 10 bit fotoğraf
 - [ ] 10.6 50 MP RAW (maximum resolution)
-- [ ] 10.7 Cihazda Photon ile A/B: aynı sahne, detay ve gürültü
+- [~] 10.7 Cihazda Photon ile A/B: aynı sahne, detay ve gürültü. İlk tur: Engine+ aşırı parlak, yumuşak, gece mor gölge; Photon arka kamerada iyi
+- [~] 10.8 Vizör görünümünü fotoğrafa taşıma, ön kamerada kısa poz, piksel altı hizalama (v1.15.0, cihaz testi bekliyor)

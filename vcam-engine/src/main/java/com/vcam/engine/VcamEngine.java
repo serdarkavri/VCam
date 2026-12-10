@@ -84,6 +84,11 @@ public final class VcamEngine {
         public int style = STYLE_PHOTO;
         /** Develop with VCam Engine+, the C++ engine with the frequency domain merge. */
         public boolean plus;
+        /**
+         * ARGB pixels of what the viewfinder showed, in any order; VCam Engine+ gives the photo
+         * their brightness and colours. Null to leave them to the engine.
+         */
+        public int[] viewfinder;
 
         public int outputWidth() {
             return rotation % 180 == 90 ? height : width;
@@ -129,7 +134,7 @@ public final class VcamEngine {
         floats[6] = burst.noiseOffset;
         if (burst.cameraNeutral != null) System.arraycopy(burst.cameraNeutral, 0, floats, 7, 3);
         if (burst.colorMatrix != null) System.arraycopy(burst.colorMatrix, 0, floats, 10, 9);
-        return nativeProcess(burst.frames, ints, floats, burst.shading, out);
+        return nativeProcess(burst.frames, ints, floats, burst.shading, burst.viewfinder, out);
     }
 
     private static void requireLoaded() {
@@ -148,5 +153,5 @@ public final class VcamEngine {
     private static native void nativeFreeFrame(long frame);
 
     private static native String nativeProcess(long[] frames, int[] ints, float[] floats,
-            float[] shading, Bitmap out);
+            float[] shading, int[] viewfinder, Bitmap out);
 }

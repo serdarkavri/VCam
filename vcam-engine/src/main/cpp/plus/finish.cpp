@@ -1,6 +1,6 @@
 // Merged Bayer to a finished photo: white balance, lens shading, directional demosaic, colour
-// matrix, exposure fusion (as in the HDR+ finish), edge aware chroma denoise, halo limited
-// unsharp mask, orientation.
+// matrix, exposure fusion (as in the HDR+ finish), edge aware chroma denoise, the viewfinder's
+// brightness and colours, halo limited unsharp mask, orientation.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -110,7 +110,9 @@ void balance(const VcamParams &p, const int *quad, const float *neutral, Image &
         float *row = m.row(y);
         for (int x = 0; x < m.width; x++) {
             const int q = (y & 1) * 2 + (x & 1);
-            float v = std::clamp(row[x] * gain[quad[q]], 0.0f, 1.0f);
+            // Noise below black stays: cut off, it averages above black, and the red and blue
+            // gains would turn the shadows magenta
+            float v = std::min(row[x] * gain[quad[q]], 1.0f);
             if (shaded) v *= shadingGain(p, channel[q], x + p.crop_x, y + p.crop_y);
             row[x] = v;
         }
@@ -142,7 +144,7 @@ void demosaic(const Image &m, const int *quad, Image *rgb) {
             const float dv = std::fabs(u - d) + std::fabs(lapV) + 1e-4f;
             const float wh = 1.0f / (dh * dh);
             const float wv = 1.0f / (dv * dv);
-            green.row(y)[x] = std::max((horizontal * wh + vertical * wv) / (wh + wv), 0.0f);
+            green.row(y)[x] = (horizontal * wh + vertical * wv) / (wh + wv);
         }
     });
     auto difference = [&](int x, int y) {
@@ -158,8 +160,8 @@ void demosaic(const Image &m, const int *quad, Image *rgb) {
                 const int horizontal = colorAt(x + 1, y);
                 const float row = g + 0.5f * (difference(x - 1, y) + difference(x + 1, y));
                 const float column = g + 0.5f * (difference(x, y - 1) + difference(x, y + 1));
-                rgb[horizontal].row(y)[x] = std::max(row, 0.0f);
-                rgb[kRed + kBlue - horizontal].row(y)[x] = std::max(column, 0.0f);
+                rgb[horizontal].row(y)[x] = row;
+                rgb[kRed + kBlue - horizontal].row(y)[x] = column;
             } else {
                 // The other colour lies on the diagonals: prefer the one with the flatter green
                 const float a = difference(x - 1, y - 1), b = difference(x + 1, y + 1);
@@ -170,7 +172,7 @@ void demosaic(const Image &m, const int *quad, Image *rgb) {
                 const float w2 = 1.0f / (second * second);
                 const float other = ((a + b) * w1 + (c + d) * w2) * 0.5f / (w1 + w2);
                 rgb[color].row(y)[x] = m.row(y)[x];
-                rgb[kRed + kBlue - color].row(y)[x] = std::max(g + other, 0.0f);
+                rgb[kRed + kBlue - color].row(y)[x] = g + other;
             }
         }
     });
@@ -267,51 +269,197 @@ Image fuse(Image dark, Image bright) {
     return result;
 }
 
+constexpr int kKnots = 33;
+constexpr int kSteps = 1024;
+
+// Mean colour differences and how far colours spread from them, away from black and white
+struct Colours {
+    double cb = 0, cr = 0, squares = 0;
+    int count = 0;
+
+    void add(float luma, float blue, float red) {
+        if (luma < 0.08f || luma > 0.92f) return;
+        cb += blue;
+        cr += red;
+        squares += static_cast<double>(blue) * blue + static_cast<double>(red) * red;
+        count++;
+    }
+    float meanBlue() const { return static_cast<float>(cb / std::max(count, 1)); }
+    float meanRed() const { return static_cast<float>(cr / std::max(count, 1)); }
+    float spread() const {
+        const double b = cb / std::max(count, 1);
+        const double r = cr / std::max(count, 1);
+        return static_cast<float>(std::sqrt(std::max(squares / std::max(count, 1) - b * b - r * r, 0.0)));
+    }
+};
+
+// How the finished photo should look, in display values, read from the viewfinder
+struct Target {
+    float luma[kKnots];
+    float cb = 0, cr = 0, spread = 0;
+    bool colours = false;
+};
+
+// The value below which each 32nd of the values lies, the outermost half percent left out
+void quantiles(std::vector<float> &values, float *out) {
+    std::sort(values.begin(), values.end());
+    for (int i = 0; i < kKnots; i++) {
+        const double share = std::clamp(i / (kKnots - 1.0), 0.005, 0.995);
+        out[i] = values[static_cast<size_t>(share * (values.size() - 1))];
+    }
+}
+
+bool targetOf(const Look &look, bool night, Target &t) {
+    if (look.argb == nullptr || look.count < 1000) return false;
+    std::vector<float> lumas(look.count);
+    Colours colours;
+    for (int i = 0; i < look.count; i++) {
+        const uint32_t pixel = static_cast<uint32_t>(look.argb[i]);
+        const float r = ((pixel >> 16) & 255) / 255.0f;
+        const float g = ((pixel >> 8) & 255) / 255.0f;
+        const float b = (pixel & 255) / 255.0f;
+        const float l = 0.299f * r + 0.587f * g + 0.114f * b;
+        lumas[i] = l;
+        colours.add(l, b - l, r - l);
+    }
+    quantiles(lumas, t.luma);
+    const float median = t.luma[kKnots / 2];
+    // A black or blank frame says nothing about the scene
+    if (median < 0.02f || t.luma[kKnots - 1] - t.luma[0] < 0.05f) return false;
+    // Night mode is asked for to see more than the viewfinder does
+    if (night && median < 0.28f) {
+        const float gamma = std::clamp(std::log(0.28f) / std::log(median), 0.7f, 1.0f);
+        for (float &v : t.luma) v = std::pow(v, gamma);
+    }
+    t.colours = colours.count > look.count / 50;
+    t.cb = colours.meanBlue();
+    t.cr = colours.meanRed();
+    t.spread = colours.spread();
+    return true;
+}
+
+// A tone curve taking the photo's quantiles to the target's. Its slope is kept within bounds, so
+// that it neither flattens tones nor blows up their noise.
+std::vector<float> toneCurve(const float *from, const float *to) {
+    std::vector<float> curve(kSteps + 1);
+    int k = 0;
+    for (int i = 0; i <= kSteps; i++) {
+        const float v = static_cast<float>(i) / kSteps;
+        if (v <= from[0]) {
+            curve[i] = from[0] > 0 ? to[0] * v / from[0] : to[0];
+        } else if (v >= from[kKnots - 1]) {
+            const float room = std::max(1 - from[kKnots - 1], 1e-4f);
+            curve[i] = to[kKnots - 1] + (1 - to[kKnots - 1]) * (v - from[kKnots - 1]) / room;
+        } else {
+            while (k + 2 < kKnots && from[k + 1] <= v) k++;
+            const float width = std::max(from[k + 1] - from[k], 1e-5f);
+            curve[i] = to[k] + (to[k + 1] - to[k]) * std::clamp((v - from[k]) / width, 0.0f, 1.0f);
+        }
+    }
+    constexpr float kFlattest = 0.4f / kSteps;
+    constexpr float kSteepest = 2.2f / kSteps;
+    const int middle = std::clamp(static_cast<int>(from[kKnots / 2] * kSteps), 0, kSteps);
+    for (int i = middle + 1; i <= kSteps; i++) {
+        curve[i] = std::clamp(curve[i], curve[i - 1] + kFlattest, curve[i - 1] + kSteepest);
+    }
+    for (int i = middle - 1; i >= 0; i--) {
+        curve[i] = std::clamp(curve[i], curve[i + 1] - kSteepest, curve[i + 1] - kFlattest);
+    }
+    for (float &v : curve) v = std::clamp(v, 0.0f, 1.0f);
+    return curve;
+}
+
+// Gives the photo (luma, and colour differences at half size) the target's tones and colours
+void matchLook(const Target &t, Image &luma, Image &blue, Image &red) {
+    std::vector<float> lumas;
+    lumas.reserve((blue.width / 3 + 1) * static_cast<size_t>(blue.height / 3 + 1));
+    for (int y = 0; y < blue.height; y += 3) {
+        for (int x = 0; x < blue.width; x += 3) lumas.push_back(luma.row(2 * y)[2 * x]);
+    }
+    float from[kKnots];
+    quantiles(lumas, from);
+    const std::vector<float> curve = toneCurve(from, t.luma);
+    parallelFor(luma.height, [&](int y) {
+        float *row = luma.row(y);
+        for (int x = 0; x < luma.width; x++) {
+            const float at = std::clamp(row[x], 0.0f, 1.0f) * kSteps;
+            const int i = std::min(static_cast<int>(at), kSteps - 1);
+            row[x] = curve[i] + (curve[i + 1] - curve[i]) * (at - i);
+        }
+    });
+    if (!t.colours) return;
+    Colours own;
+    for (int y = 0; y < blue.height; y += 3) {
+        for (int x = 0; x < blue.width; x += 3) {
+            own.add(luma.row(2 * y)[2 * x], blue.row(y)[x], red.row(y)[x]);
+        }
+    }
+    if (own.count < 100) return;
+    // Saturation by the spread, the colour of the light by the mean, both within reason
+    const float scale = std::clamp(t.spread / std::max(own.spread(), 1e-3f), 0.75f, 1.5f);
+    auto move = [scale](Image &plane, float mean, float wanted) {
+        const float shift = mean * (1 - scale) + std::clamp(wanted - mean, -0.06f, 0.06f);
+        for (float &v : plane.data) v = v * scale + shift;
+    };
+    move(blue, own.meanBlue(), t.cb);
+    move(red, own.meanRed(), t.cr);
+}
+
 // Exposure, then local tone mapping on the luminance; colours keep their ratios.
 // Returns the exposure change in stops.
-float toneMap(Image *rgb, bool night) {
+float toneMap(Image *rgb, bool night, const Target *look) {
     const int w = rgb[0].width;
     const int h = rgb[0].height;
     Image lum(w, h);
     parallelFor(h, [&](int y) {
         for (int x = 0; x < w; x++) {
-            lum.row(y)[x] = std::max(0.2126f * rgb[0].row(y)[x] + 0.7152f * rgb[1].row(y)[x] +
-                                             0.0722f * rgb[2].row(y)[x], 1e-6f);
+            lum.row(y)[x] = 0.2126f * rgb[0].row(y)[x] + 0.7152f * rgb[1].row(y)[x] +
+                            0.0722f * rgb[2].row(y)[x];
         }
     });
-    double logs = 0;
-    int count = 0;
-    for (size_t i = 0; i < lum.data.size(); i += 97) {
-        logs += std::log2(lum.data[i] + 1e-4f);
-        count++;
+    std::vector<float> samples;
+    samples.reserve(lum.data.size() / 97 + 1);
+    for (size_t i = 0; i < lum.data.size(); i += 97) samples.push_back(std::max(lum.data[i], 0.0f));
+    float stops;
+    if (look != nullptr) {
+        // As bright in the middle as the viewfinder was
+        std::nth_element(samples.begin(), samples.begin() + samples.size() / 2, samples.end());
+        const float median = std::max(samples[samples.size() / 2], 1e-4f);
+        stops = std::clamp(std::log2(decode(look->luma[kKnots / 2]) / median), -2.0f,
+                           night ? 3.5f : 2.5f);
+    } else {
+        // Without it, part of the way from the camera's own exposure towards a mid gray
+        double logs = 0;
+        for (float v : samples) logs += std::log2(v + 1e-4f);
+        const float key = night ? 0.10f : 0.14f;
+        stops = std::clamp(0.6f * (std::log2(key) - static_cast<float>(logs / samples.size())),
+                           -0.7f, night ? 2.5f : 1.0f);
     }
-    // Night stays darker than day but may be lifted further
-    const float key = night ? 0.11f : 0.18f;
-    const float stops = std::clamp(std::log2(key) - static_cast<float>(logs / count), -1.0f,
-                                   night ? 3.0f : 1.5f);
     const float gain = std::pow(2.0f, stops);
-    const float boost = night ? 2.8f : 2.0f;
+    const float boost = night ? 2.5f : 1.6f;
     Image dark(w, h);
     Image bright(w, h);
     parallelFor(h, [&](int y) {
         for (int x = 0; x < w; x++) {
-            const float v = lum.row(y)[x] * gain;
-            dark.row(y)[x] = encode(shoulder(v * 0.8f));
+            const float v = std::max(lum.row(y)[x], 0.0f) * gain;
+            dark.row(y)[x] = encode(shoulder(v * 0.9f));
             bright.row(y)[x] = encode(shoulder(v * boost));
         }
     });
     const Image fused = fuse(std::move(dark), std::move(bright));
     parallelFor(h, [&](int y) {
         for (int x = 0; x < w; x++) {
-            const float target = decode(std::clamp(fused.row(y)[x], 0.0f, 1.0f));
-            const float ratio = target / lum.row(y)[x];
-            float c[3] = {rgb[0].row(y)[x] * ratio, rgb[1].row(y)[x] * ratio,
-                          rgb[2].row(y)[x] * ratio};
+            const float lit = decode(std::clamp(fused.row(y)[x], 0.0f, 1.0f));
+            const float own = lum.row(y)[x];
+            // Down in the noise the ratio is held back, or it would paint the noise in colour
+            const float ratio = lit / std::max(own, 0.002f);
+            float c[3];
+            for (int k = 0; k < 3; k++) c[k] = lit + (rgb[k].row(y)[x] - own) * ratio;
             // Too bright a colour for the display: towards white, keeping the luminance
             const float most = std::max({c[0], c[1], c[2]});
             if (most > 1) {
-                const float t = target >= 1 ? 0.0f : (1 - target) / (most - target);
-                for (float &v : c) v = target + (v - target) * t;
+                const float t = lit >= 1 ? 0.0f : (1 - lit) / (most - lit);
+                for (float &v : c) v = lit + (v - lit) * t;
             }
             for (int k = 0; k < 3; k++) {
                 const float e = encode(std::clamp(c[k], 0.0f, 1.0f));
@@ -374,7 +522,8 @@ Image guided(const Image &guide, const Image &target, int r, float epsilon) {
     return out;
 }
 
-void render(const VcamParams &p, Image *rgb, bool night, uint8_t *out, uint32_t stride) {
+void render(const VcamParams &p, Image *rgb, bool night, const Target *look, uint8_t *out,
+            uint32_t stride) {
     const int w = rgb[0].width;
     const int h = rgb[0].height;
     Image luma(w, h);
@@ -411,11 +560,14 @@ void render(const VcamParams &p, Image *rgb, bool night, uint8_t *out, uint32_t 
     blue = guided(guide, blue, radius, epsilon);
     red = guided(guide, red, radius, epsilon);
     for (int c = 0; c < 3; c++) rgb[c] = Image();
+    if (look != nullptr) matchLook(*look, luma, blue, red);
 
     const Image wide = boxBlur(luma, 3);
-    const float amountFine = night ? 0.4f : 0.8f;
-    const float amountMid = night ? 0.15f : 0.25f;
-    const float threshold = night ? 0.012f : 0.005f;
+    const float amountFine = night ? 0.6f : 1.1f;
+    const float amountMid = night ? 0.25f : 0.45f;
+    const float threshold = night ? 0.011f : 0.006f;
+    // Below this brightness colour is mostly noise and black level error: it fades to gray
+    const float dim = night ? 0.14f : 0.06f;
     auto core = [threshold](float d) {
         return d * std::clamp((std::fabs(d) - threshold) / threshold, 0.0f, 1.0f);
     };
@@ -448,11 +600,12 @@ void render(const VcamParams &p, Image *rgb, bool night, uint8_t *out, uint32_t 
             blur /= 16.0f;
             float sharp = l + amountFine * core(l - blur) + amountMid * core(blur - wide.row(y)[x]);
             // Overshoot is what shows as halos: allow only a little past the neighbours
-            const float room = (high - low) * 0.15f;
+            const float room = (high - low) * 0.2f;
             sharp = std::clamp(sharp, low - room, high + room);
 
-            const float cb = enlarged(blue, x, y);
-            const float cr = enlarged(red, x, y);
+            const float keep = std::clamp(l / dim, 0.25f, 1.0f);
+            const float cb = enlarged(blue, x, y) * keep;
+            const float cr = enlarged(red, x, y) * keep;
             const float r = sharp + cr;
             const float b = sharp + cb;
             const float g = (sharp - 0.299f * r - 0.114f * b) / 0.587f;
@@ -468,7 +621,7 @@ void render(const VcamParams &p, Image *rgb, bool night, uint8_t *out, uint32_t 
 }  // namespace
 
 bool finish(const VcamParams &p, Merged &merged, uint8_t *out, uint32_t stride,
-            VcamReport &report) {
+            VcamReport &report, const Look &look) {
     const bool turned = p.rotation % 180 == 90;
     if (out == nullptr || p.cfa < 0 || p.cfa > 3 || merged.mosaic.empty() ||
         stride < static_cast<uint32_t>(turned ? merged.height : merged.width) * 4) {
@@ -501,15 +654,19 @@ bool finish(const VcamParams &p, Merged &merged, uint8_t *out, uint32_t stride,
             float *b = rgb[2].row(y);
             for (int x = 0; x < rgb[0].width; x++) {
                 const float red = r[x], green = g[x], blue = b[x];
-                r[x] = std::max(m[0] * red + m[1] * green + m[2] * blue, 0.0f);
-                g[x] = std::max(m[3] * red + m[4] * green + m[5] * blue, 0.0f);
-                b[x] = std::max(m[6] * red + m[7] * green + m[8] * blue, 0.0f);
+                r[x] = m[0] * red + m[1] * green + m[2] * blue;
+                g[x] = m[3] * red + m[4] * green + m[5] * blue;
+                b[x] = m[6] * red + m[7] * green + m[8] * blue;
             }
         });
     }
     const bool night = p.style == 1;
-    const float stops = toneMap(rgb, night);
-    render(p, rgb, night, out, stride);
+    Target target;
+    const Target *matched = targetOf(look, night, target) ? &target : nullptr;
+    // The viewfinder's colours are the camera's: with Vcam's own white balance only its tones
+    if (p.own_white_balance != 0) target.colours = false;
+    const float stops = toneMap(rgb, night, matched);
+    render(p, rgb, night, matched, out, stride);
 
     report.frames = merged.frames;
     report.reference = merged.reference;

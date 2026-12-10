@@ -58,6 +58,54 @@ void load(const Sensor &s, const uint16_t *frame, int ox, int oy, c4 *tile, bool
     }
 }
 
+// The phase that moves a tile by a fraction of a pixel: e^(2 pi i k d / 16) along each axis, for
+// fractions in steps of a sixteenth
+constexpr int kPhases = 17;
+
+struct Phase {
+    float re[kTile];
+    float im[kTile];
+};
+
+struct Phases {
+    Phase at[kPhases];
+    Phases() {
+        for (int n = 0; n < kPhases; n++) {
+            const float d = static_cast<float>(n - kPhases / 2) / (kPhases - 1);
+            for (int k = 0; k < kTile; k++) {
+                const int f = k < kTile / 2 ? k : k - kTile;
+                const float angle = 6.2831853f * static_cast<float>(f) * d / kTile;
+                at[n].re[k] = std::cos(angle);
+                // The highest frequency stands for both signs: it can only fade
+                at[n].im[k] = k == kTile / 2 ? 0.0f : std::sin(angle);
+            }
+        }
+    }
+};
+
+struct Ramp {
+    const Phase *x = nullptr;
+    const Phase *y = nullptr;
+};
+
+Ramp rampOf(const Shift &s) {
+    static const Phases phases;
+    auto step = [](float d) {
+        return std::clamp(static_cast<int>(std::lround(d * (kPhases - 1))) + kPhases / 2, 0, kPhases - 1);
+    };
+    const int x = step(s.fx);
+    const int y = step(s.fy);
+    if (x == kPhases / 2 && y == kPhases / 2) return {};
+    return {&phases.at[x], &phases.at[y]};
+}
+
+inline c4 moved(const c4 &v, const Ramp &r, int kx, int ky) {
+    if (r.x == nullptr) return v;
+    const float cr = r.x->re[kx] * r.y->re[ky] - r.x->im[kx] * r.y->im[ky];
+    const float ci = r.x->re[kx] * r.y->im[ky] + r.x->im[kx] * r.y->re[ky];
+    return {v.re * cr - v.im * ci, v.re * ci + v.im * cr};
+}
+
 struct Sums {
     c4 spectrum[kArea];
     f4 rejected[kArea];  // sum of A
@@ -120,9 +168,12 @@ void mergeTile(const Plan &plan, int tx, int ty, float *mosaic) {
         const bool pair = n + 1 < count;
         c4 packed[kArea] = {};
         const Shift a = plan.alternates[n].shifts[index];
+        const Ramp rampA = rampOf(a);
         load(s, plan.alternates[n].frame, ox + a.x, oy + a.y, packed, false);
+        Ramp rampB;
         if (pair) {
             const Shift b = plan.alternates[n + 1].shifts[index];
+            rampB = rampOf(b);
             load(s, plan.alternates[n + 1].frame, ox + b.x, oy + b.y, packed, true);
         }
         forward(packed);
@@ -130,12 +181,14 @@ void mergeTile(const Plan &plan, int tx, int ty, float *mosaic) {
             for (int kx = 0; kx < kTile; kx++) {
                 const int k = ky * kTile + kx;
                 const int m = ((kTile - ky) % kTile) * kTile + (kTile - kx) % kTile;
-                const c4 first = {(packed[k].re + packed[m].re) * 0.5f,
-                                  (packed[k].im - packed[m].im) * 0.5f};
+                const c4 first = moved({(packed[k].re + packed[m].re) * 0.5f,
+                                        (packed[k].im - packed[m].im) * 0.5f},
+                                       rampA, kx, ky);
                 accumulate(ref[k], first, noise, sums, k);
                 if (pair) {
-                    const c4 second = {(packed[k].im + packed[m].im) * 0.5f,
-                                       (packed[m].re - packed[k].re) * 0.5f};
+                    const c4 second = moved({(packed[k].im + packed[m].im) * 0.5f,
+                                             (packed[m].re - packed[k].re) * 0.5f},
+                                            rampB, kx, ky);
                     accumulate(ref[k], second, noise, sums, k);
                 }
             }
@@ -228,8 +281,9 @@ bool merge(const VcamParams &p, const uint16_t *const *frames, int count, Merged
     for (int i = 0; i < kTile; i++) {
         plan.window[i] = 0.5f - 0.5f * std::cos(6.2831853f * (i + 0.5f) / kTile);
     }
-    // Night shots trade a little texture for less noise
-    const float strength = p.style == 1 ? 1.6f : 0.8f;
+    // Night shots trade a little texture for less noise; by day the merge alone has removed
+    // enough of it that skin and cloth can keep their grain
+    const float strength = p.style == 1 ? 1.4f : 0.65f;
     for (int ky = 0; ky < kTile; ky++) {
         for (int kx = 0; kx < kTile; kx++) {
             const float fx = static_cast<float>(std::min(kx, kTile - kx));
