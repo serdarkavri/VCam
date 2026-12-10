@@ -69,3 +69,9 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 8.10 "Samsung tags" anahtarı: video 60 fps vendor yolu + fotoğrafta QTI `enableMFNR`/`enableQLL` oturum tag'leri (v1.11.0, cihazda etkisi bilinmiyor)
 - [~] 8.9 Gece/PhotoFoto "Vcam white balance": RAW kareden kendi beyaz noktamız, Photon'a elle WB isteğiyle verilir (v1.10.0, cihaz testi bekliyor)
 - [~] 8.8 Gece/PhotoFoto vizörde hareketli bulanıklık animasyonu, deklanşörden işleme bitene kadar (v1.9.0, cihaz testi bekliyor)
+
+## Faz 9: Vcam Engine (Rust + C++, Photon'u temel alır, her cihazda çalışır)
+- [x] 9.1 Altyapı: `:vcam-engine` (Rust çekirdek `vcam-engine/rust`, C++ JNI `vcam-engine/src/main/cpp`, CI'da `cargo test`), "Vcam Engine test" düğmesi, "Photon Engine" anahtarı (önbellek silinir, uygulama yeniden başlar) (v1.12.0)
+- [ ] 9.2 RAW foto hattı: hizalama/birleştirme, lens gölgesi, beyaz dengesi, renk matrisi, demosaic, ton eşleme, keskinleştirme; "Vcam Engine" anahtarı açıkken Gece/PhotoFoto bu motorla, Photon'un çalışmadığı cihazlarda da
+- [ ] 9.3 Düşük ışıkta normal fotoğraf (7.4) Vcam Engine ile
+- [ ] 9.4 Video: gürültü azaltma ve ton (YUV, kare kare)

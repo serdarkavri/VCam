@@ -15,3 +15,4 @@ rootProject.name = "Camera"
 include(":app")
 include(":photon-circularbar")
 include(":photon-core")
+include(":vcam-engine")

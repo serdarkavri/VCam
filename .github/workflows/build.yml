@@ -16,5 +16,9 @@ jobs:
           distribution: 'temurin'
           java-version: 25
           cache: gradle
+      - name: Set up Rust for Vcam Engine
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Test Vcam Engine core
+        run: cargo test --release --locked --manifest-path vcam-engine/rust/Cargo.toml
       - name: Build with Gradle
         run: ./gradlew build --no-daemon

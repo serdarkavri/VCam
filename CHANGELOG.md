@@ -2,6 +2,13 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.12.0
+
+- Vcam Engine, ilk adım: yeni `:vcam-engine` modülü. Çekirdek Rust'ta (bağımlılıksız; burst hizalama ve birleştirme, beyaz dengesi, demosaic), Android'e C++ JNI katmanıyla bağlanır. GPU istemez, arm64-v8a, armeabi-v7a ve x86_64 için derlenir. Henüz çekimde kullanılmıyor.
+- Ek ayarlarda "Vcam Engine test" düğmesi ("Photon engine test"in altında): sentetik 8 karelik bir burst'ü motordan geçirir; gürültü kazancını (dB), beyaz dengesi hatasını, süreleri ve işlemci özelliklerini gösterir.
+- Ek ayarlarda "Engines" bölümü ve "Photon Engine" anahtarı (varsayılan açık). Kapalıyken Gece ve PhotoFoto gizlenir, Photon motoru hiç yüklenmez. Anahtar değişince onay sorulur, önbellek silinir ve uygulama yeniden başlar.
+- `docs/hardware.md`: Gece/PhotoFoto ve Samsung tags'in hangi donanımda çalıştığı.
+
 ## v1.11.0
 
 - "Samsung tags" anahtarı (ayarlar, yalnız Samsung cihazlarda, fotoğraf ve video modunda görünür; varsayılan kapalı). Açıkken:

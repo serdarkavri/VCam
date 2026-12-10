@@ -257,6 +257,13 @@
     <string name="invalid_photo_quality_value">Invalid value set for photo quality</string>
     <string name="photon_self_test">Photon engine test</string>
     <string name="photon_self_test_running">Testing…</string>
+    <string name="vcam_engine_self_test">Vcam Engine test</string>
+    <string name="engines">Engines</string>
+    <string name="photon_engine">Photon Engine</string>
+    <string name="photon_engine_desc">Night and PhotoFoto merge RAW bursts on the GPU. Off hides both modes.</string>
+    <string name="engine_restart_title">Restart Vcam?</string>
+    <string name="engine_restart_message">Vcam clears its cache and restarts to switch engines.</string>
+    <string name="restart">Restart</string>
     <string name="night_hold_still">Night mode: hold still</string>
     <string name="night_processing">Processing night photo…</string>
     <string name="hold_still">Hold still</string>

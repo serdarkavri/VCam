@@ -127,6 +127,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PHOTON_LOW_LATENCY = "photon_low_latency"
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val SAMSUNG_TAGS = "samsung_tags"
+            const val PHOTON_ENGINE = "photon_engine"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -186,6 +187,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PHOTON_LOW_LATENCY = false
             const val VCAM_WHITE_BALANCE = false
             const val SAMSUNG_TAGS = false
+            const val PHOTON_ENGINE = true
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -367,6 +369,12 @@ class CamConfig(private val mActivity: MainActivity) {
     // but never modify them
     val commonPref: SharedPreferences =
         mActivity.getSharedPreferences(COMMON_SHARED_PREFS_NAME, Context.MODE_PRIVATE)
+
+    // Switching an engine restarts the app (More settings), so it is read once
+    val photonEngineEnabled = commonPref.getBoolean(
+        SettingValues.Key.PHOTON_ENGINE,
+        SettingValues.Default.PHOTON_ENGINE
+    )
     private lateinit var modePref: SharedPreferences
 
     var lastCapturedItem: CapturedItem? = null
@@ -2622,6 +2630,7 @@ class CamConfig(private val mActivity: MainActivity) {
     // PhotonCamera engine. arm64 only, and only in the plain camera activity: lock screen sessions
     // must not write the engine's preferences, and capture intents expect one quick shot.
     private fun isPhotonSupported(lensFacing: Int): Boolean {
+        if (!photonEngineEnabled) return false
         if (mActivity.javaClass != MainActivity::class.java) return false
         if ("arm64-v8a" !in Build.SUPPORTED_64_BIT_ABIS) return false
 

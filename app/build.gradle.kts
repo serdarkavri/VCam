@@ -48,8 +48,8 @@ android {
         applicationId = "com.vcam.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 123
-        versionName = "1.11.0"
+        versionCode = 124
+        versionName = "1.12.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -97,6 +97,7 @@ android {
 
 dependencies {
     implementation(project(":photon-core"))
+    implementation(project(":vcam-engine"))
 
     implementation(libs.androidx.appcompat)
     implementation(libs.material)

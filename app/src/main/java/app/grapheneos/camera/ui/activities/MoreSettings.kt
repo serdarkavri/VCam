@@ -1,5 +1,6 @@
 package app.grapheneos.camera.ui.activities
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -11,6 +12,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
@@ -27,6 +29,7 @@ import app.grapheneos.camera.databinding.MoreSettingsBinding
 import app.grapheneos.camera.util.storageLocationToUiString
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import com.vcam.engine.VcamEngine
 import com.vcam.photon.PhotonEngine
 import kotlin.concurrent.thread
 
@@ -92,6 +95,19 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         // The engine writes its own preferences, which a lock screen session must not do.
         binding.photonSelfTest.visibility = if (showStorageSettings) View.VISIBLE else View.GONE
         binding.photonSelfTest.setOnClickListener { runPhotonSelfTest() }
+        binding.vcamEngineSelfTest.setOnClickListener { runVcamEngineSelfTest() }
+
+        // Restarting the app from the lock screen would leave the secure session
+        binding.engineSettings.visibility = if (showStorageSettings) View.VISIBLE else View.GONE
+        val photonEngineSwitch = binding.photonEngineSwitch
+        photonEngineSwitch.isChecked = camConfig.photonEngineEnabled
+        photonEngineSwitch.setOnClickListener {
+            confirmEngineSwitch(
+                photonEngineSwitch,
+                CamConfig.SettingValues.Key.PHOTON_ENGINE
+            )
+        }
+        binding.photonEngineSetting.setOnClickListener { photonEngineSwitch.performClick() }
 
         val sIAPToggle = binding.saveImageAsPreviewToggle
 
@@ -365,6 +381,53 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
                     .show()
             }
         }
+    }
+
+    private fun runVcamEngineSelfTest() {
+        val button = binding.vcamEngineSelfTest
+        button.isEnabled = false
+        button.setText(R.string.photon_self_test_running)
+
+        thread {
+            val report = runCatching { VcamEngine.selfTest() }
+                .getOrElse { it.stackTraceToString().take(1500) }
+
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                button.isEnabled = true
+                button.setText(R.string.vcam_engine_self_test)
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.vcam_engine_self_test)
+                    .setMessage(report)
+                    .setPositiveButton(R.string.ok, null)
+                    .show()
+            }
+        }
+    }
+
+    // An engine is loaded once per process, so switching one saves the choice, clears the
+    // cache it may have filled and starts the app again
+    private fun confirmEngineSwitch(switch: CompoundButton, key: String) {
+        val enabled = switch.isChecked
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.engine_restart_title)
+            .setMessage(R.string.engine_restart_message)
+            .setPositiveButton(R.string.restart) { _, _ ->
+                // commit, not apply: the process ends right after
+                camConfig.commonPref.edit().putBoolean(key, enabled).commit()
+                restartApp()
+            }
+            .setNegativeButton(R.string.cancel) { _, _ -> switch.isChecked = !enabled }
+            .setOnCancelListener { switch.isChecked = !enabled }
+            .show()
+    }
+
+    private fun restartApp() {
+        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        val launcher = packageManager.getLaunchIntentForPackage(packageName)?.component
+            ?: ComponentName(this, MainActivity::class.java)
+        startActivity(Intent.makeRestartActivityTask(launcher))
+        Runtime.getRuntime().exit(0)
     }
 
     fun showMessage(msg: String) {
