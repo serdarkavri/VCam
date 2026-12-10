@@ -90,8 +90,10 @@ class ImageCapturer(val mActivity: MainActivity) {
         }
 
         val imageMetadata = ImageCapture.Metadata()
+        // PhotonCamera mirrors front camera photos itself, as its preview shows them; flipping
+        // those again would undo it
         imageMetadata.isReversedHorizontal = camConfig.lensFacing == CameraSelector.LENS_FACING_FRONT
-                && camConfig.saveImageAsPreviewed
+                && camConfig.saveImageAsPreviewed != camConfig.isPhotonBurst
 
         if (camConfig.requireLocation) {
             val location = (mActivity.applicationContext as App).getLocation()
