@@ -58,6 +58,10 @@
     <string name="photofoto_hdr">Enhanced dynamic range</string>
     <string name="photon_low_latency">Low latency</string>
     <string name="vcam_white_balance">Vcam white balance</string>
+    <string name="samsung_tags">Samsung tags</string>
+    <string name="samsung_tags_photo">Samsung tags on: %1$s</string>
+    <string name="samsung_tags_none">This camera lists no Samsung tags</string>
+    <string name="samsung_tags_failed">The camera refused the Samsung tags. Taking standard photos.</string>
     <string name="hdr_video">HDR video</string>
     <string name="fps_60">60 fps</string>
     <string name="fps_60_report">60 fps: camera %1$s, %2$d Samsung tags%3$s. Usable ids: %4$s</string>

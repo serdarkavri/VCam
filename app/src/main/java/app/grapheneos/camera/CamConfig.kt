@@ -60,6 +60,7 @@ import androidx.camera.video.internal.muxer.MediaMuxerImpl
 import app.grapheneos.camera.capturer.NightCapturer
 import app.grapheneos.camera.capturer.useLimitedRangeHlg
 import app.grapheneos.camera.util.applySamsungFps60
+import app.grapheneos.camera.util.applySamsungPhotoTags
 import androidx.core.content.ContextCompat
 import androidx.core.view.children
 import androidx.lifecycle.LiveData
@@ -125,6 +126,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PHOTOFOTO_HDR = "photofoto_hdr"
             const val PHOTON_LOW_LATENCY = "photon_low_latency"
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
+            const val SAMSUNG_TAGS = "samsung_tags"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -183,6 +185,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PHOTOFOTO_HDR = false
             const val PHOTON_LOW_LATENCY = false
             const val VCAM_WHITE_BALANCE = false
+            const val SAMSUNG_TAGS = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -645,6 +648,22 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.photofotoHdrToggle.isChecked = value
         }
+
+    // Samsung's vendor tags: the 60 fps video mode, and the Qualcomm multi-frame photo modes the
+    // camera lists. Off, the camera gets nothing but standard CameraX requests.
+    var samsungTags: Boolean
+        get() {
+            return mActivity.settingsDialog.samsungTagsToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.SAMSUNG_TAGS, value)
+            editor.apply()
+
+            mActivity.settingsDialog.samsungTagsToggle.isChecked = value
+        }
+
+    val isSamsungDevice = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
 
     // Night and PhotoFoto photos take their white balance from Vcam instead of the camera
     var vcamWhiteBalance: Boolean
@@ -1171,6 +1190,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.SAMSUNG_TAGS)) {
+            editor.putBoolean(
+                SettingValues.Key.SAMSUNG_TAGS,
+                SettingValues.Default.SAMSUNG_TAGS
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.VCAM_WHITE_BALANCE)) {
             editor.putBoolean(
                 SettingValues.Key.VCAM_WHITE_BALANCE,
@@ -1269,6 +1295,11 @@ class CamConfig(private val mActivity: MainActivity) {
         photofotoHdr = commonPref.getBoolean(
             SettingValues.Key.PHOTOFOTO_HDR,
             SettingValues.Default.PHOTOFOTO_HDR
+        )
+
+        samsungTags = commonPref.getBoolean(
+            SettingValues.Key.SAMSUNG_TAGS,
+            SettingValues.Default.SAMSUNG_TAGS
         )
 
         vcamWhiteBalance = commonPref.getBoolean(
@@ -1826,7 +1857,7 @@ class CamConfig(private val mActivity: MainActivity) {
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun CameraSelector.Builder.preferSamsungVideoCamera(): CameraSelector.Builder {
         samsungVideoCameraId = null
-        if (!isVideoMode || !fps60 || vendorFpsFailed) return this
+        if (!isVideoMode || !fps60 || !samsungTags || vendorFpsFailed) return this
 
         // The ProVisual logical camera first, then the main physical lens (rear) or the wide front
         // sensor (front), in that order of preference.
@@ -1866,6 +1897,21 @@ class CamConfig(private val mActivity: MainActivity) {
     // a session fail, so they stay off until the process restarts.
     private var vendorFpsActive = false
     private var vendorFpsFailed = false
+    // The same for the photo tags
+    private var samsungPhotoTagsActive = false
+    private var samsungPhotoTagsFailed = false
+    private var lastSamsungPhotoReport: String? = null
+
+    private fun reportSamsungPhotoTags(tags: List<String>) {
+        val report = if (tags.isEmpty()) {
+            mActivity.getString(R.string.samsung_tags_none)
+        } else {
+            mActivity.getString(R.string.samsung_tags_photo, tags.joinToString(", "))
+        }
+        if (report == lastSamsungPhotoReport) return
+        lastSamsungPhotoReport = report
+        mActivity.showMessage(report)
+    }
 
     private fun onCameraStateChanged(state: CameraState) {
         when {
@@ -1875,6 +1921,15 @@ class CamConfig(private val mActivity: MainActivity) {
                 vendorFpsActive = false
                 vendorFpsFailed = true
                 mActivity.showMessage(mActivity.getString(R.string.fps_60_vendor_failed))
+                mActivity.runOnUiThread { startCamera(true) }
+            }
+
+            samsungPhotoTagsActive && (state.error?.code == CameraState.ERROR_STREAM_CONFIG ||
+                    state.error?.code == CameraState.ERROR_OTHER_RECOVERABLE_ERROR) -> {
+                Log.w(TAG, "Session failed with the Samsung photo tags, retrying without them")
+                samsungPhotoTagsActive = false
+                samsungPhotoTagsFailed = true
+                mActivity.showMessage(mActivity.getString(R.string.samsung_tags_failed))
                 mActivity.runOnUiThread { startCamera(true) }
             }
 
@@ -2037,6 +2092,7 @@ class CamConfig(private val mActivity: MainActivity) {
         val extMode = currentMode.extensionMode
         var appliedExtension: Pair<Int, Int>? = null
         isPhotonBurst = false
+        samsungPhotoTagsActive = false
         if (extMode != ExtensionMode.NONE) {
             val em = extensionsManager
             if (em != null && isExtensionUsable(cameraSelector, lensFacing, extMode)) {
@@ -2172,7 +2228,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 // on top. If the camera then refuses the session, onCameraStateChanged() turns
                 // them off for the rest of the process and rebinds.
                 vendorFpsActive = false
-                if (useFps60 && !vendorFpsFailed) {
+                if (useFps60 && samsungTags && !vendorFpsFailed) {
                     val info = try {
                         cameraProvider?.getCameraInfo(cameraSelector)
                     } catch (exception: IllegalArgumentException) {
@@ -2239,6 +2295,22 @@ class CamConfig(private val mActivity: MainActivity) {
                             .setSessionCaptureCallback(NightCapturer.lastResult)
                     } else if (!isVideoMode && ultraHdr && isUltraHdrSupported()) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+                    }
+
+                    // A vendor extension runs its own pipeline
+                    if (!isVideoMode && !isPhotonBurst && appliedExtension == null &&
+                        samsungTags && !samsungPhotoTagsFailed
+                    ) {
+                        val info = try {
+                            cameraProvider?.getCameraInfo(cameraSelector)
+                        } catch (exception: IllegalArgumentException) {
+                            null
+                        }
+                        if (info != null) {
+                            val tags = applySamsungPhotoTags(info, it)
+                            samsungPhotoTagsActive = tags.isNotEmpty()
+                            reportSamsungPhotoTags(tags)
+                        }
                     }
 
                     it.build()

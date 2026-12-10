@@ -2,6 +2,13 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.11.0
+
+- "Samsung tags" anahtarı (ayarlar, yalnız Samsung cihazlarda, fotoğraf ve video modunda görünür; varsayılan kapalı). Açıkken:
+  - Video: 60 fps için Samsung yolu (vendor tag'ler, 20/90 kamera id tercihi), 4K60 burada açılıyordu. Kapalıyken 60 fps yalnız standart CameraX yoluyla istenir. 4K60 kullananlar anahtarı açmalı.
+  - Fotoğraf (CAMERA modu): kameranın listelediği Qualcomm çok kare oturum tag'leri `enableMFNR` (çok kareli gürültü azaltma) ve `enableQLL` (düşük ışık) açılır. Hangilerinin açıldığı bir kez mesajla gösterilir; kamera oturumu reddederse tag'ler kapanır ve standart fotoğrafa dönülür.
+  - Kapalıyken kameraya yalnız standart CameraX istekleri gider.
+
 ## v1.10.0
 
 - Gece ve PhotoFoto'da "Vcam white balance" anahtarı (varsayılan kapalı): beyaz dengesi kameranın tahmini yerine Vcam'in RAW kareden yaptığı hesapla belirlenir ("shades of gray": her rengin 6-norm ortalaması; patlamış, çok karanlık pikseller ve kare kenarı hariç). Yeşil-mor kayma tamamen, sarı-mavi sıcaklık dörtte üç oranında düzeltilir; sokak lambası ışığı biraz sıcak kalır. Yalnız beyaz dengesi Auto iken çalışır.

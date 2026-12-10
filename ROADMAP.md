@@ -66,5 +66,6 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [ ] 8.5 8.4 yolu normal CAMERA modunda ön ve arka kamerada
 - [ ] 8.6 CAMERA modunda 1x/3x/5x renk sıçraması ve düşük ışıkta 5x kararması (5x f/3.4, analog ISO en çok 226)
 - [x] 8.7 10x üstü dijital yakınlaştırma: yapılmayacak, kullanıcı 10x'te kalmayı seçti (HAL üçüncü taraf uygulamaya en çok 10x veriyor)
+- [~] 8.10 "Samsung tags" anahtarı: video 60 fps vendor yolu + fotoğrafta QTI `enableMFNR`/`enableQLL` oturum tag'leri (v1.11.0, cihazda etkisi bilinmiyor)
 - [~] 8.9 Gece/PhotoFoto "Vcam white balance": RAW kareden kendi beyaz noktamız, Photon'a elle WB isteğiyle verilir (v1.10.0, cihaz testi bekliyor)
 - [~] 8.8 Gece/PhotoFoto vizörde hareketli bulanıklık animasyonu, deklanşörden işleme bitene kadar (v1.9.0, cihaz testi bekliyor)

@@ -81,6 +81,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
     var vcamWhiteBalanceToggle: MaterialSwitch
+    var samsungTagsToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
     var fps60Toggle: MaterialSwitch
 
@@ -98,6 +99,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var photofotoHdrSetting: View
     private var photonLowLatencySetting: View
     private var vcamWhiteBalanceSetting: View
+    private var samsungTagsSetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
     private var selfIlluminationSetting: View
@@ -351,6 +353,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         photofotoHdrSetting = binding.photofotoHdrSetting
         photonLowLatencySetting = binding.photonLowLatencySetting
         vcamWhiteBalanceSetting = binding.vcamWhiteBalanceSetting
+        samsungTagsSetting = binding.samsungTagsSetting
 
         // Same order as R.array.white_balance_options
         val whiteBalanceModes = intArrayOf(
@@ -481,6 +484,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.vcamWhiteBalanceSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             vcamWhiteBalanceToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        samsungTagsToggle = binding.samsungTagsSwitch
+        samsungTagsToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.samsungTags = isChecked
+            camConfig.startCamera(true)
+        }
+        binding.samsungTagsSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            samsungTagsToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -641,6 +655,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         vcamWhiteBalanceSetting.visibility =
             if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
+
+        samsungTagsSetting.visibility =
+            if (camConfig.isSamsungDevice && !camConfig.isQRMode && !camConfig.isPhotonBurst) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         naturalProcessingSetting.visibility =
             if (camConfig.isPhotoColorAdjustable && !camConfig.isPhotonBurst) {

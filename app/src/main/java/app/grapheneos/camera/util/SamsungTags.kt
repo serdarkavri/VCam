@@ -8,7 +8,7 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.ExtendableBuilder
 
-private const val TAG = "SamsungVideoTags"
+private const val TAG = "SamsungTags"
 
 private class VendorTag(val name: String, val value: Any)
 
@@ -26,6 +26,39 @@ private val SAMSUNG_FPS_TAGS = listOf(
     VendorTag("org.codeaurora.qcamera3.sessionParameters.enableMCTFwithReferenceFrame", 1.toByte()),
 )
 
+// For photos: the multi-frame noise reduction and low light modes of the Qualcomm pipeline in the
+// Samsung HAL. Session parameters, set when the session is configured.
+private val SAMSUNG_PHOTO_TAGS = listOf(
+    VendorTag("org.codeaurora.qcamera3.sessionParameters.enableMFNR", 1),
+    VendorTag("org.codeaurora.qcamera3.sessionParameters.enableQLL", 1),
+)
+
+/**
+ * Adds whichever of the photo vendor tags this camera lists to [builder] through Camera2 interop.
+ * Returns the short names of the tags added.
+ */
+@Suppress("UNCHECKED_CAST")
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+fun <T> applySamsungPhotoTags(cameraInfo: CameraInfo, builder: ExtendableBuilder<T>): List<String> {
+    val listed = listedRequestKeys(cameraInfo) ?: return emptyList()
+    val tags = SAMSUNG_PHOTO_TAGS.filter { it.name in listed }
+    Log.i(TAG, "Photo vendor tags listed by the camera: ${tags.map { it.name }}")
+    val extender = Camera2Interop.Extender(builder)
+    for (tag in tags) {
+        extender.setCaptureRequestOption(listed.getValue(tag.name) as CaptureRequest.Key<Any>, tag.value)
+    }
+    return tags.map { it.name.substringAfterLast('.') }
+}
+
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+private fun listedRequestKeys(cameraInfo: CameraInfo): Map<String, CaptureRequest.Key<*>>? = try {
+    Camera2Interop.getCameraCharacteristics(cameraInfo)
+        .availableCaptureRequestKeys.associateBy { it.name }
+} catch (e: Exception) {
+    Log.w(TAG, "No camera characteristics, skipping the vendor tags", e)
+    null
+}
+
 /**
  * Adds the 60 fps request options to [builder] through Camera2 interop: the AE target range, plus
  * whichever of the Samsung vendor tags this camera lists. Returns how many vendor tags were added.
@@ -33,14 +66,7 @@ private val SAMSUNG_FPS_TAGS = listOf(
 @Suppress("UNCHECKED_CAST", "DEPRECATION")
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 fun <T> applySamsungFps60(cameraInfo: CameraInfo, builder: ExtendableBuilder<T>): Int {
-    val characteristics = try {
-        Camera2Interop.getCameraCharacteristics(cameraInfo)
-    } catch (e: Exception) {
-        Log.w(TAG, "No camera characteristics, skipping the vendor tags", e)
-        return 0
-    }
-
-    val listed = characteristics.availableCaptureRequestKeys.associateBy { it.name }
+    val listed = listedRequestKeys(cameraInfo) ?: return 0
     val tags = SAMSUNG_FPS_TAGS.filter { it.name in listed }
     Log.i(TAG, "Vendor tags listed by the camera: ${tags.map { it.name }}")
     if (tags.isEmpty()) return 0
