@@ -122,6 +122,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val ENABLE_EIS = "enable_eis"
             const val ULTRA_HDR = "ultra_hdr"
             const val NATURAL_PROCESSING = "natural_processing"
+            const val PHOTOFOTO_HDR = "photofoto_hdr"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -177,6 +178,7 @@ class CamConfig(private val mActivity: MainActivity) {
             // Off until the S25 Ultra save path is verified on a real device
             const val ULTRA_HDR = false
             const val NATURAL_PROCESSING = false
+            const val PHOTOFOTO_HDR = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -625,6 +627,19 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.naturalProcessingToggle.isChecked = value
             applyColorSettings()
+        }
+
+    // PhotoFoto bursts take every third frame brighter, as PhotonCamera's bracketing does
+    var photofotoHdr: Boolean
+        get() {
+            return mActivity.settingsDialog.photofotoHdrToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.PHOTOFOTO_HDR, value)
+            editor.apply()
+
+            mActivity.settingsDialog.photofotoHdrToggle.isChecked = value
         }
 
     // Photos only, night shots included. A vendor extension runs its own color processing.
@@ -1119,6 +1134,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.PHOTOFOTO_HDR)) {
+            editor.putBoolean(
+                SettingValues.Key.PHOTOFOTO_HDR,
+                SettingValues.Default.PHOTOFOTO_HDR
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.HDR_VIDEO)) {
             editor.putBoolean(
                 SettingValues.Key.HDR_VIDEO,
@@ -1198,6 +1220,11 @@ class CamConfig(private val mActivity: MainActivity) {
         naturalProcessing = commonPref.getBoolean(
             SettingValues.Key.NATURAL_PROCESSING,
             SettingValues.Default.NATURAL_PROCESSING
+        )
+
+        photofotoHdr = commonPref.getBoolean(
+            SettingValues.Key.PHOTOFOTO_HDR,
+            SettingValues.Default.PHOTOFOTO_HDR
         )
 
         ultraHdr = commonPref.getBoolean(

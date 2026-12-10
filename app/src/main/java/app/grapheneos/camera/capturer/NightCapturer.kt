@@ -79,6 +79,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val rotationDegrees: Int,
         val focusDistance: Float?,
         val style: PhotonEngine.Style,
+        val bracketing: Boolean,
     )
 
     private val activity = capturer.mActivity
@@ -135,6 +136,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 } else {
                     PhotonEngine.Style.NIGHT
                 },
+                capturer.camConfig.currentMode == CameraMode.PHOTOFOTO && capturer.camConfig.photofotoHdr,
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
@@ -171,12 +173,18 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
         val plan = if (timeNs != null && iso != null) {
-            PhotonEngine.plan(shot.style, shot.characteristics, shot.zoom, timeNs, iso, BURST_FRAMES)
+            PhotonEngine.plan(
+                shot.style, shot.characteristics, shot.zoom, timeNs, iso, BURST_FRAMES, shot.bracketing,
+            )
         } else {
             null
         }
-        val frameNs = maxOf(plan?.timeNs ?: 0L, SHORTEST_FRAME_NS)
-        return CAMERA_SWAP_MS + (plan?.frames ?: BURST_FRAMES) * frameNs / 1_000_000
+        if (plan == null) return CAMERA_SWAP_MS + BURST_FRAMES * SHORTEST_FRAME_NS / 1_000_000
+        val burstNs = (0 until plan.frames).sumOf { step ->
+            val frameNs = if (shot.bracketing && plan.isBright(step)) plan.brightTimeNs else plan.timeNs
+            maxOf(frameNs, SHORTEST_FRAME_NS)
+        }
+        return CAMERA_SWAP_MS + burstNs / 1_000_000
     }
 
     // PhotonCamera's way to zoom: the longest lens that does not crop more than asked, then the
@@ -252,6 +260,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
             capturer.camConfig.whiteBalance,
             shot.style,
             BURST_FRAMES,
+            shot.bracketing,
             onShot = { frames, result ->
                 mainExecutor.execute { onShot(shot, frames, result) }
             },

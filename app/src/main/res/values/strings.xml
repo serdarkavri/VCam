@@ -55,6 +55,7 @@
     <string name="ultra_hdr">Ultra HDR</string>
     <string name="white_balance">White balance</string>
     <string name="natural_processing">Natural processing</string>
+    <string name="photofoto_hdr">Enhanced dynamic range</string>
     <string name="hdr_video">HDR video</string>
     <string name="fps_60">60 fps</string>
     <string name="fps_60_report">60 fps: camera %1$s, %2$d Samsung tags%3$s. Usable ids: %4$s</string>

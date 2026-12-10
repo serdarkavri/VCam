@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.8.0
+
+- PhotoFoto'da "Enhanced dynamic range" anahtarı (ayarlar, yalnız PhotoFoto'da görünür, varsayılan kapalı): PhotonCamera'nın "Normal" bracketing'i gibi her üç kareden biri 4 kat ışık alır (sensör izin verdikçe daha uzun pozlama, yoksa daha yüksek ISO). Photon motoru gölgeleri bu karelerden alır: karanlık bölgelerde daha az gürültü, daha çok detay. Çekim biraz uzar.
+
 ## v1.7.0
 
 - PhotoFoto ön kamera: fotoğraf "Save image as previewed" ayarına göre aynalanır. Önceden Photon motoru aynalıyor, Vcam bir kez daha çeviriyordu; sonuç aynasız çıkıyordu.

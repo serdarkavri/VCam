@@ -82,11 +82,25 @@ public final class PhotonEngine {
         public final long timeNs;
         public final int iso;
         public final int frames;
+        // Of the brighter frames of a bracketed burst; the same as above otherwise
+        public final long brightTimeNs;
+        public final int brightIso;
 
         private Plan(long timeNs, int iso, int frames) {
+            this(timeNs, iso, frames, timeNs, iso);
+        }
+
+        private Plan(long timeNs, int iso, int frames, long brightTimeNs, int brightIso) {
             this.timeNs = timeNs;
             this.iso = iso;
             this.frames = frames;
+            this.brightTimeNs = brightTimeNs;
+            this.brightIso = brightIso;
+        }
+
+        /** IsoExpoSelector.GenerateExpoPair: with bracketing, steps 0, 3, 6... are the bright ones. */
+        public boolean isBright(int step) {
+            return step % IsoExpoSelector.patternSize == 0;
         }
     }
 
@@ -120,6 +134,7 @@ public final class PhotonEngine {
     // Photo mode spends less of the ISO range before it trades ISO for shutter
     private static final double NIGHT_ISO_SCALE = 7000.0;
     private static final double PHOTO_ISO_SCALE = 3000.0;
+    private static final double BRACKET_LIGHT = 4.0;
 
     private PhotonEngine() {
     }
@@ -131,7 +146,7 @@ public final class PhotonEngine {
      * enough for a moving hand and takes fewer frames in good light.
      */
     public static Plan plan(Style style, CameraCharacteristics characteristics, float zoom,
-                            long meteredTimeNs, int meteredIso, int maxFrames) {
+                            long meteredTimeNs, int meteredIso, int maxFrames, boolean bracketing) {
         Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> isos = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         Integer analog = characteristics.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
@@ -139,9 +154,9 @@ public final class PhotonEngine {
             return new Plan(meteredTimeNs, meteredIso, maxFrames);
         }
 
-        // The steps of IsoExpoSelector.GenerateExpoPair, without the gyro, the exposure
-        // compensation and the bracketing, which are off by default. That method reads the
-        // metering from Photon's own camera controller, so it cannot be called from here.
+        // The steps of IsoExpoSelector.GenerateExpoPair, without the gyro and the exposure
+        // compensation. That method reads the metering from Photon's own camera controller,
+        // so it cannot be called from here.
         IsoExpoSelector.ExpoPair pair = new IsoExpoSelector.ExpoPair(
                 meteredTimeNs, times.getLower(), times.getUpper(),
                 meteredIso, isos.getLower(), isos.getUpper(), analog);
@@ -158,8 +173,15 @@ public final class PhotonEngine {
             pair.applyShutterPriorityCurve(rampStart, longest, SHUTTER_RAMP_STOPS);
             if (pair.normalizedIso() >= 12700.0 / PHOTO_ISO_SCALE) pair.ReduceIso();
         }
+        // Photon's "Normal" bracketing: every third frame takes 4x the light, longer where the
+        // sensor allows, else at a higher ISO. HDRX finds those frames by their exposure and
+        // takes the shadows from them.
+        IsoExpoSelector.ExpoPair bright = new IsoExpoSelector.ExpoPair(pair);
+        if (bracketing) bright.ExpoCompensateLowerExpo2(1.0 / BRACKET_LIGHT);
         pair.denormalizeSystem();
-        return new Plan(pair.exposure, pair.iso, frameCount(style, meteredIso, analog, maxFrames));
+        bright.denormalizeSystem();
+        return new Plan(pair.exposure, pair.iso, frameCount(style, meteredIso, analog, maxFrames),
+                bright.exposure, bright.iso);
     }
 
     // FrameNumberSelector.getFrames: a bright scene needs fewer frames to lose its noise

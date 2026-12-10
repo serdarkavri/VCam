@@ -56,6 +56,8 @@ class NightBurst(
     private val awbMode: Int,
     private val style: PhotonEngine.Style,
     private val maxFrames: Int,
+    // Every third frame brighter, for the shadows
+    private val bracketing: Boolean,
     private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult) -> Unit,
     private val onError: (Exception) -> Unit,
 ) {
@@ -239,18 +241,21 @@ class NightBurst(
             lens.get(CaptureResult.SENSOR_SENSITIVITY) ?: result.get(CaptureResult.SENSOR_SENSITIVITY)
         )
         val plan = PhotonEngine.plan(
-            style, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames,
+            style, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
         )
         Log.d(
             TAG, "$style after $warmUpFrames frames metered $meteredTimeNs ns ISO $meteredIso, " +
-                    "burst ${plan.frames} x ${plan.timeNs} ns ISO ${plan.iso}"
+                    "burst ${plan.frames} x ${plan.timeNs} ns ISO ${plan.iso}" +
+                    if (bracketing) ", bright ${plan.brightTimeNs} ns ISO ${plan.brightIso}" else ""
         )
 
-        val request = request(camera, CameraDevice.TEMPLATE_STILL_CAPTURE, raw.surface).apply {
+        fun burstRequest(timeNs: Long, iso: Int) = request(
+            camera, CameraDevice.TEMPLATE_STILL_CAPTURE, raw.surface,
+        ).apply {
             set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-            set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.timeNs)
-            set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
-            set(CaptureRequest.SENSOR_FRAME_DURATION, plan.timeNs)
+            set(CaptureRequest.SENSOR_EXPOSURE_TIME, timeNs)
+            set(CaptureRequest.SENSOR_SENSITIVITY, iso)
+            set(CaptureRequest.SENSOR_FRAME_DURATION, timeNs)
             // One white balance for every frame of the merge
             set(CaptureRequest.CONTROL_AWB_LOCK, true)
             // A lens the preview was not on focused itself while warming up: hold that focus
@@ -264,9 +269,14 @@ class NightBurst(
             }
         }.build()
 
+        val normal = burstRequest(plan.timeNs, plan.iso)
+        val bright = if (bracketing) burstRequest(plan.brightTimeNs, plan.brightIso) else normal
+
         frameCount = plan.frames
         burstStartedAt = SystemClock.elapsedRealtime()
-        session.captureBurst(List(frameCount) { request }, burstCallback, handler)
+        session.captureBurst(
+            List(frameCount) { if (plan.isBright(it)) bright else normal }, burstCallback, handler,
+        )
     }
 
     private val burstCallback = object : CameraCaptureSession.CaptureCallback() {

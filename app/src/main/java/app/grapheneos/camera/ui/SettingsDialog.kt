@@ -43,6 +43,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import app.grapheneos.camera.CamConfig
+import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
 import app.grapheneos.camera.databinding.SettingsBinding
 import app.grapheneos.camera.ui.activities.MainActivity
@@ -77,6 +78,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var enableEISToggle: MaterialSwitch
     var ultraHdrToggle: MaterialSwitch
     var naturalProcessingToggle: MaterialSwitch
+    var photofotoHdrToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
     var fps60Toggle: MaterialSwitch
 
@@ -91,6 +93,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var ultraHdrSetting: View
     private var whiteBalanceSetting: View
     private var naturalProcessingSetting: View
+    private var photofotoHdrSetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
     private var selfIlluminationSetting: View
@@ -341,6 +344,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         ultraHdrSetting = binding.ultraHdrSetting
         whiteBalanceSetting = binding.whiteBalanceSetting
         naturalProcessingSetting = binding.naturalProcessingSetting
+        photofotoHdrSetting = binding.photofotoHdrSetting
 
         // Same order as R.array.white_balance_options
         val whiteBalanceModes = intArrayOf(
@@ -441,6 +445,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.naturalProcessingSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             naturalProcessingToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        photofotoHdrToggle = binding.photofotoHdrSwitch
+        photofotoHdrToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.photofotoHdr = isChecked
+        }
+        binding.photofotoHdrSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            photofotoHdrToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -588,6 +602,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         whiteBalanceSetting.visibility =
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE
+
+        photofotoHdrSetting.visibility =
+            if (camConfig.isPhotonBurst && camConfig.currentMode == CameraMode.PHOTOFOTO) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         naturalProcessingSetting.visibility =
             if (camConfig.isPhotoColorAdjustable && !camConfig.isPhotonBurst) {
