@@ -81,6 +81,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
     var vcamWhiteBalanceToggle: MaterialSwitch
+    var whiteBalanceLockToggle: MaterialSwitch
     var samsungTagsToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
     var fps60Toggle: MaterialSwitch
@@ -95,6 +96,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var enableEISSetting: View
     private var ultraHdrSetting: View
     private var whiteBalanceSetting: View
+    private var whiteBalanceLockSetting: View
     private var naturalProcessingSetting: View
     private var photofotoHdrSetting: View
     private var photonLowLatencySetting: View
@@ -349,6 +351,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         enableEISSetting = binding.enableEisSetting
         ultraHdrSetting = binding.ultraHdrSetting
         whiteBalanceSetting = binding.whiteBalanceSetting
+        whiteBalanceLockSetting = binding.whiteBalanceLockSetting
         naturalProcessingSetting = binding.naturalProcessingSetting
         photofotoHdrSetting = binding.photofotoHdrSetting
         photonLowLatencySetting = binding.photonLowLatencySetting
@@ -474,6 +477,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.photonLowLatencySwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             photonLowLatencyToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        whiteBalanceLockToggle = binding.whiteBalanceLockSwitch
+        whiteBalanceLockToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.whiteBalanceLock = isChecked
+        }
+        binding.whiteBalanceLockSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            whiteBalanceLockToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -642,6 +655,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         whiteBalanceSetting.visibility =
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE
+
+        // A burst takes the camera away and binds it again, which would drop the lock
+        whiteBalanceLockSetting.visibility =
+            if (camConfig.isPhotoColorAdjustable && !camConfig.isPhotonBurst &&
+                camConfig.isWhiteBalanceLockSupported
+            ) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         photofotoHdrSetting.visibility =
             if (camConfig.isPhotonBurst && camConfig.currentMode == CameraMode.PHOTOFOTO) {

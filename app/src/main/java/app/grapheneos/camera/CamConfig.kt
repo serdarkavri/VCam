@@ -642,6 +642,22 @@ class CamConfig(private val mActivity: MainActivity) {
             applyColorSettings()
         }
 
+    // Holds automatic white balance at what it reads now. Not saved, and off again after each
+    // bind: another camera or mode has to meter its own light first.
+    var whiteBalanceLock = false
+        set(value) {
+            if (field == value) return
+            field = value
+            mActivity.settingsDialog.whiteBalanceLockToggle.isChecked = value
+            applyColorSettings()
+        }
+
+    val isWhiteBalanceLockSupported: Boolean
+        get() = camera?.let {
+            Camera2CameraInfo.from(it.cameraInfo)
+                .getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)
+        } == true
+
     // Less sharpening and noise reduction from the camera: more grain, no smeared detail
     var naturalProcessing: Boolean
         get() {
@@ -723,6 +739,9 @@ class CamConfig(private val mActivity: MainActivity) {
         val options = CaptureRequestOptions.Builder()
         if (isPhotoColorAdjustable && whiteBalance != CaptureRequest.CONTROL_AWB_MODE_AUTO) {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, whiteBalance)
+        }
+        if (isPhotoColorAdjustable && !isPhotonBurst && whiteBalanceLock) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
         }
         // Night shots are merged from RAW frames, which the camera does not process
         if (isPhotoColorAdjustable && !isPhotonBurst && naturalProcessing) {
@@ -2502,6 +2521,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 sessionConfig
             )
             boundSessionConfig = sessionConfig
+            whiteBalanceLock = false
             applyColorSettings()
         } catch (exception: RuntimeException) {
             // A vendor extension can still fail to initialize at bind time even though the
