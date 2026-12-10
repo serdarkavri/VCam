@@ -18,34 +18,48 @@ import java.io.OutputStream;
 
 /**
  * VcamPlus: the PhotonCamera engine with a quicker burst and a look of its own. The merge and the
- * rendering are Photon's. What differs is how long a burst takes, and the colour lookup table the
- * rendering ends with.
+ * rendering are Photon's. What differs is how long a burst takes, the colour lookup table the
+ * rendering ends with and, on the front camera, the local contrast. Each camera side has its own
+ * profile.
  */
 public final class VcamPlus {
     // The preference Photon reads its lookup table from, and what VcamPlus's tables start with
     private static final String LOOK_KEY = "pref_tunable_initial_postlut";
     private static final String LOOK_PREFIX = "vcamplus_";
     // Part of the file name: raise it when a curve or a colour constant changes
-    private static final int LOOK_VERSION = 1;
+    private static final int LOOK_VERSION = 2;
     // Photon's tiled table: 8 x 8 tiles of 64 x 64, one tile per blue level
     private static final int TILES = 8;
     private static final int LEVELS = 64;
 
     // Output brightness for input brightness. Measured on the S25 Ultra, Photon's photos against
-    // the stock camera's of the same scene: Photon lifts the shadows far above them, on the front
-    // camera most. The rear camera goes only half of the way.
-    private static final int[] FRONT_TONE_IN = {0, 16, 40, 72, 112, 144, 176, 200, 255};
-    private static final int[] FRONT_TONE_OUT = {0, 5, 20, 56, 103, 138, 178, 204, 255};
+    // the stock camera's of the same scene: Photon lifts the shadows and, on the front camera, the
+    // bright midtones such as a face. The rear camera goes only half of the way in the shadows.
+    private static final int[] FRONT_TONE_IN = {0, 16, 40, 72, 112, 144, 176, 200, 232, 255};
+    private static final int[] FRONT_TONE_OUT = {0, 3, 18, 59, 99, 128, 163, 189, 230, 255};
     private static final int[] REAR_TONE_IN = {0, 40, 72, 112, 160, 210, 255};
     private static final int[] REAR_TONE_OUT = {0, 31, 63, 106, 157, 210, 255};
-    // Front camera only: Photon's whites lean to green and its skin and soft colours run strong
-    private static final float FRONT_RED = 1.035f;
-    private static final float FRONT_BLUE = 1.008f;
-    private static final float FRONT_SATURATION = 0.76f;
+    // Front camera only: Photon's whites lean to green and its skin to a cool pink
+    private static final float FRONT_RED = 1.022f;
+    private static final float FRONT_BLUE = 0.97f;
+    // Less blue again in the oranges of skin, in full from this much more red than green
+    private static final float FRONT_SKIN_BLUE = 0.975f;
+    private static final float SKIN_FROM = 0.2f;
+    private static final float FRONT_SATURATION = 0.92f;
     // Strong colours keep nearly all of theirs
-    private static final float FRONT_VIVID_SATURATION = 0.94f;
+    private static final float FRONT_VIVID_SATURATION = 0.97f;
     private static final float MUTED_UP_TO = 0.45f;
     private static final float VIVID_FROM = 0.80f;
+    // Black cloth comes out greenish: colour fades below this brightness, down to this share
+    private static final float SHADOWS_BELOW = 0.30f;
+    private static final float SHADOW_SATURATION = 0.35f;
+    // Photon's local Laplacian filter on the front camera: more of the contrast of face contours
+    // and folds of cloth, and less flattening of large differences. Photon's own are 0.2, 0, 0.
+    private static final String[][] FRONT_LOCAL_CONTRAST = {
+            {"pref_tunable_locallaplacian2_detail", "0.3"},
+            {"pref_tunable_locallaplacian2_highlights", "0.5"},
+            {"pref_tunable_locallaplacian2_shadows", "0.5"},
+    };
 
     private static final int NIGHT_FRAMES = 12;
     private static final int PHOTO_FRAMES = 8;
@@ -98,17 +112,27 @@ public final class VcamPlus {
     }
 
     /**
-     * Sets the lookup table for the next rendering: the one named, or none, in which case a table
-     * an earlier VcamPlus shot selected is removed.
+     * Sets up the next rendering for the camera side: VcamPlus's lookup table, if one is named,
+     * and its local contrast. Anything an earlier VcamPlus shot set and this one does not is
+     * removed, which leaves Photon's own.
      */
     @WorkerThread
-    static void selectLook(Context context, String name) {
+    static void select(Context context, String look, boolean front) {
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-        if (name != null) {
-            preferences.edit().putString(LOOK_KEY, name).commit();
+        SharedPreferences.Editor editor = preferences.edit();
+        if (look != null) {
+            editor.putString(LOOK_KEY, look);
         } else if (preferences.getString(LOOK_KEY, "").startsWith(LOOK_PREFIX)) {
-            preferences.edit().remove(LOOK_KEY).commit();
+            editor.remove(LOOK_KEY);
         }
+        for (String[] setting : FRONT_LOCAL_CONTRAST) {
+            if (look != null && front) {
+                editor.putString(setting[0], setting[1]);
+            } else {
+                editor.remove(setting[0]);
+            }
+        }
+        editor.commit();
     }
 
     /** Writes the lookup table of the front or the rear camera once and returns its file name. */
@@ -160,6 +184,10 @@ public final class VcamPlus {
         if (front) {
             rgb[0] *= FRONT_RED;
             rgb[2] *= FRONT_BLUE;
+            if (rgb[0] > rgb[1] && rgb[1] >= rgb[2]) {
+                float skin = Math.min(1, (rgb[0] - rgb[1]) / rgb[0] / SKIN_FROM);
+                rgb[2] *= 1 - (1 - FRONT_SKIN_BLUE) * skin;
+            }
             scale(rgb, luma / luma(rgb));
 
             float highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
@@ -168,6 +196,8 @@ public final class VcamPlus {
                     / (VIVID_FROM - MUTED_UP_TO);
             float saturation = FRONT_SATURATION + (FRONT_VIVID_SATURATION - FRONT_SATURATION)
                     * Math.max(0, Math.min(1, vividness));
+            saturation *= SHADOW_SATURATION
+                    + (1 - SHADOW_SATURATION) * Math.min(1, luma / SHADOWS_BELOW);
             for (int i = 0; i < 3; i++) rgb[i] = luma + saturation * (rgb[i] - luma);
         }
 

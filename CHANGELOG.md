@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.17.0
+
+- Normal fotoğraf modu: ayar panelinde "Lock white balance" anahtarı. Otomatik beyaz dengesini o anki değerde kilitler. Kaydedilmez; kamera, lens yönü veya mod değişince kapanır.
+- VcamPlus ön kamera profili, cihazdaki aynı sahne çekimlerine göre (VcamPlus, Photon, stok Samsung):
+  - Cilt: soğuk-pembe eğilim azaltıldı, hafif sıcak tarafa çekildi (genel doygunluk kısması çok azaltıldı, ciltte mavi biraz kısıldı).
+  - Yüz gibi parlak orta tonlar bir miktar koyulaştırıldı.
+  - Siyah noktası biraz aşağı çekildi; koyu bölgelerde yeşilimsi renk soldurulur.
+  - Orta ölçek yerel kontrast: Photon'un `LocalLaplacian2` filtresinde detail 0.2 yerine 0.3, highlights/shadows 0 yerine 0.5.
+- Arka kamera profili değişmedi. Ön ve arka kameranın ayrı profilleri var.
+- Yeni ön kamera görünümü mevcut fotoğraflar üzerinde hesaplandı (yerel kontrast hariç); cihazda henüz çekimle doğrulanmadı.
+
 ## v1.16.0
 
 - Yeni motor: **VcamPlus** (Ek ayarlar > Engines > "VcamPlus", varsayılan kapalı; değişince önbellek silinir, uygulama yeniden başlar). PhotonCamera motorunun birleştirme ve render hattını kullanır (`photon-core`, `VcamPlus.java`), Gece ve PhotoFoto'da Photon'un yerine geçer. "VcamPlus Test" düğmesi motoru ve renk tablolarını denetler.

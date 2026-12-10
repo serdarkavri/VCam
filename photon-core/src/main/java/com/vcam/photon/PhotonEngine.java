@@ -465,11 +465,12 @@ public final class PhotonEngine {
             FrameNumberSelector.frameCount = burst.frames.size();
             FrameNumberSelector.throwCount = 0;
 
-            // The lookup table the rendering ends with: VcamPlus's, or none
+            // VcamPlus's look and local contrast for this camera side, or Photon's own
             Context context = PhotonCamera.getAppContext();
             Integer facing = burst.characteristics.get(CameraCharacteristics.LENS_FACING);
-            VcamPlus.selectLook(context, burst.vcamPlus ? VcamPlus.writeLook(context,
-                    facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT) : null);
+            boolean front = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
+            VcamPlus.select(context,
+                    burst.vcamPlus ? VcamPlus.writeLook(context, front) : null, front);
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
             HashMap<Long, Double> exposures = new HashMap<>();
