@@ -2,6 +2,7 @@
 // their #[repr(C)] counterparts.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -64,6 +65,8 @@ typedef struct VcamMerged VcamMerged;
 // 0, -1 for bad arguments, -2 for a sensor that is not Bayer. The frames may be freed after.
 int32_t vcam_merge(const VcamParams *params, const uint16_t *const *frames, uint32_t count,
                    VcamMerged **merged);
+// The merged mosaic, black at 0 and white at 1, for tests. 0, or -1 if len is not its size.
+int32_t vcam_merged_samples(const VcamMerged *merged, float *out, size_t len);
 // Frees merged whatever the result. 0, or -1 for bad arguments.
 int32_t vcam_develop(const VcamParams *params, VcamMerged *merged, uint8_t *out, uint32_t stride,
                      VcamReport *report);

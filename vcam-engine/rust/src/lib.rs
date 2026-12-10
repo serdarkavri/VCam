@@ -67,6 +67,24 @@ pub unsafe extern "C" fn vcam_merge(
     }
 }
 
+/// Copies the merged mosaic to [out], for comparisons in tests. Returns 0, or -1 if [len] is not
+/// its size.
+///
+/// # Safety
+/// [merged] must come from `vcam_merge`; [out] must hold [len] floats.
+#[no_mangle]
+pub unsafe extern "C" fn vcam_merged_samples(
+    merged: *const pipeline::Merged,
+    out: *mut f32,
+    len: usize,
+) -> i32 {
+    if merged.is_null() || out.is_null() || (*merged).samples().len() != len {
+        return pipeline::Error::BadArguments as i32;
+    }
+    std::slice::from_raw_parts_mut(out, len).copy_from_slice((*merged).samples());
+    0
+}
+
 /// Develops and frees [merged] into [out], RGBA 8888 rows of [stride] bytes: `height x width`
 /// pixels for quarter turns, `width x height` otherwise. Returns 0, or a negative
 /// `pipeline::Error`.

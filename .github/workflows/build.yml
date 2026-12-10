@@ -20,5 +20,12 @@ jobs:
         run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - name: Test Vcam Engine core
         run: cargo test --release --locked --manifest-path vcam-engine/rust/Cargo.toml
+      - name: Test VCam Engine+
+        run: |
+          cargo build --release --locked --manifest-path vcam-engine/rust/Cargo.toml
+          clang++ -std=c++20 -O3 -ffast-math -fno-finite-math-only -pthread \
+            vcam-engine/src/test/cpp/bench.cpp vcam-engine/src/main/cpp/plus/*.cpp \
+            vcam-engine/rust/target/release/libvcam_core.a -ldl -lm -o /tmp/bench
+          /tmp/bench
       - name: Build with Gradle
         run: ./gradlew build --no-daemon

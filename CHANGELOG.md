@@ -2,6 +2,11 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.14.0
+
+- VCam Engine+ çekirdeği (saf C++, `vcam-engine/src/main/cpp/plus/`): gri piramitte kabadan inceye parça hizalama; HDR+ makalesindeki (Hasinoff ve ark., 2016) frekans uzayı birleştirme (16x16 karo FFT, zamansal Wiener, kalan gürültüye göre uzamsal Wiener); yönlü demosaic; pozlama kaynaştırma ile yerel ton eşleme; kenar korumalı renk gürültüsü azaltma; hale sınırlı unsharp mask. Çok çekirdek, NEON'a vektörleşen döngüler (`-O3 -ffast-math -fno-finite-math-only`). `timothybrooks/hdr-plus` (MIT) başvuru olarak incelendi, kodu kopyalanmadı.
+- Ölçüm (S25 Ultra, sentetik 8 kare): birleştirilmiş görüntü Rust motorundan 2.8-3.2 dB daha temiz (ör. iç mekân 40.3 dB / 37.5 dB). 12 MP 15 kare: birleştirme 2.0 s, son işleme 1.7 s. CI'da `src/test/cpp/bench.cpp` kalite testini koşar.
+
 ## v1.13.1
 
 - Vcam Engine: RAW kareler birleştirilir birleştirilmez bırakılır. 12 MP 15 karelik çekimde işleme sırasındaki bellek tepe değeri ~360 MB düşer; az RAM'li cihazlarda çökme riski azalır.

@@ -75,3 +75,12 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 9.2 RAW foto hattı: hizalama/birleştirme, lens gölgesi, beyaz dengesi, renk matrisi, demosaic, ton eşleme, keskinleştirme; "Vcam Engine" anahtarı açıkken Gece/PhotoFoto bu motorla (v1.13.0, cihaz testi bekliyor). Eksik: bracketing. v1.13.1: kareler birleştirmeden sonra bırakılır, EXIF yazılır
 - [ ] 9.3 Düşük ışıkta normal fotoğraf (7.4) Vcam Engine ile
 - [ ] 9.4 Video: gürültü azaltma ve ton (YUV, kare kare)
+
+## Faz 10: VCam Engine+ (saf C++ çekirdek, CPU + GPU, amiral ve güncel orta segment)
+- [x] 10.1 Hizalama + frekans uzayı birleştirme (HDR+ makalesi), CPU, ölçüm testi (v1.14.0)
+- [x] 10.2 C++ son işleme: yönlü demosaic, pozlama kaynaştırma, renk gürültüsü, unsharp (v1.14.0)
+- [ ] 10.3 Uygulama: JNI, "VCam Engine+" anahtarı, Gece/PhotoFoto
+- [ ] 10.4 Vulkan GPU: birleştirme ve son işleme compute shader'larda
+- [ ] 10.5 Ultra HDR çıktı (gain map), 10 bit fotoğraf
+- [ ] 10.6 50 MP RAW (maximum resolution)
+- [ ] 10.7 Cihazda Photon ile A/B: aynı sahne, detay ve gürültü

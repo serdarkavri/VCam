@@ -136,6 +136,13 @@ pub struct Merged {
     merge_ms: f64,
 }
 
+impl Merged {
+    /// The merged mosaic, black at 0 and white at 1.
+    pub fn samples(&self) -> &[f32] {
+        &self.plane.data
+    }
+}
+
 /// Develops [frames] into [out], RGBA 8888 rows of [stride] bytes, oriented as asked. The
 /// output is `height x width` for quarter turns.
 pub fn process(
