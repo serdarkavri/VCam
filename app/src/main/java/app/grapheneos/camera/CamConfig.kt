@@ -69,6 +69,7 @@ import app.grapheneos.camera.analyzer.QRAnalyzer
 import app.grapheneos.camera.ktx.applyPreviewRatio
 import app.grapheneos.camera.ui.activities.CaptureActivity
 import app.grapheneos.camera.ui.activities.MainActivity
+import com.vcam.engine.VcamEngine
 import app.grapheneos.camera.ui.activities.MoreSettings
 import app.grapheneos.camera.ui.activities.SecureActivity
 import app.grapheneos.camera.ui.activities.SecureMainActivity
@@ -128,6 +129,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val SAMSUNG_TAGS = "samsung_tags"
             const val PHOTON_ENGINE = "photon_engine"
+            const val VCAM_ENGINE = "vcam_engine"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -188,6 +190,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val VCAM_WHITE_BALANCE = false
             const val SAMSUNG_TAGS = false
             const val PHOTON_ENGINE = true
+            const val VCAM_ENGINE = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -375,6 +378,16 @@ class CamConfig(private val mActivity: MainActivity) {
         SettingValues.Key.PHOTON_ENGINE,
         SettingValues.Default.PHOTON_ENGINE
     )
+    val vcamEngineEnabled = commonPref.getBoolean(
+        SettingValues.Key.VCAM_ENGINE,
+        SettingValues.Default.VCAM_ENGINE
+    )
+
+    // PhotonCamera's native code is arm64 only and needs Vulkan, checked when it processes
+    private val isPhotonUsable = photonEngineEnabled && "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
+
+    // Night and PhotoFoto bursts go to Vcam Engine when it is on and loads, else to PhotonCamera
+    val useVcamEngine by lazy { vcamEngineEnabled && VcamEngine.load() }
     private lateinit var modePref: SharedPreferences
 
     var lastCapturedItem: CapturedItem? = null
@@ -1835,7 +1848,7 @@ class CamConfig(private val mActivity: MainActivity) {
             .build()
 
         // Vcam's own night mode needs nothing from the vendor
-        val ownNight = currentMode == CameraMode.NIGHT && isPhotonSupported(lensFacing)
+        val ownNight = currentMode == CameraMode.NIGHT && isBurstSupported(lensFacing)
 
         if (currentMode.extensionMode != ExtensionMode.NONE && !ownNight) {
             extensionsManager?.let { em ->
@@ -2106,14 +2119,14 @@ class CamConfig(private val mActivity: MainActivity) {
             if (em != null && isExtensionUsable(cameraSelector, lensFacing, extMode)) {
                 appliedExtension = lensFacing to extMode
                 cameraSelector = em.getExtensionEnabledCameraSelector(cameraSelector, extMode)
-            } else if (currentMode == CameraMode.NIGHT && isPhotonSupported(lensFacing)) {
+            } else if (currentMode == CameraMode.NIGHT && isBurstSupported(lensFacing)) {
                 isPhotonBurst = true
             } else {
                 Log.e(TAG, "Mode $currentMode isn't available for this device")
             }
         }
         if (currentMode == CameraMode.PHOTOFOTO) {
-            if (isPhotonSupported(lensFacing)) {
+            if (isBurstSupported(lensFacing)) {
                 isPhotonBurst = true
             } else {
                 Log.e(TAG, "This camera has no RAW output, PhotoFoto takes plain photos")
@@ -2627,12 +2640,12 @@ class CamConfig(private val mActivity: MainActivity) {
     }
 
     // PhotoFoto, and night mode without a vendor night extension: a RAW burst merged by the
-    // PhotonCamera engine. arm64 only, and only in the plain camera activity: lock screen sessions
-    // must not write the engine's preferences, and capture intents expect one quick shot.
-    private fun isPhotonSupported(lensFacing: Int): Boolean {
-        if (!photonEngineEnabled) return false
+    // PhotonCamera engine (arm64 only) or Vcam Engine. Only in the plain camera activity: lock
+    // screen sessions must not write the engine's preferences, and capture intents expect one
+    // quick shot.
+    private fun isBurstSupported(lensFacing: Int): Boolean {
+        if (!isPhotonUsable && !useVcamEngine) return false
         if (mActivity.javaClass != MainActivity::class.java) return false
-        if ("arm64-v8a" !in Build.SUPPORTED_64_BIT_ABIS) return false
 
         val cameraInfo = try {
             cameraProvider?.getCameraInfo(
@@ -2659,13 +2672,13 @@ class CamConfig(private val mActivity: MainActivity) {
             when (it) {
                 CameraMode.CAMERA, CameraMode.VIDEO -> true
                 CameraMode.QR_SCAN -> mActivity !is SecureMainActivity
-                CameraMode.PHOTOFOTO -> isPhotonSupported(CameraSelector.LENS_FACING_BACK) ||
-                        isPhotonSupported(CameraSelector.LENS_FACING_FRONT)
+                CameraMode.PHOTOFOTO -> isBurstSupported(CameraSelector.LENS_FACING_BACK) ||
+                        isBurstSupported(CameraSelector.LENS_FACING_FRONT)
                 else -> {
                     check(it.extensionMode != ExtensionMode.NONE)
                     (it == CameraMode.NIGHT && (
-                            isPhotonSupported(CameraSelector.LENS_FACING_BACK) ||
-                                    isPhotonSupported(CameraSelector.LENS_FACING_FRONT)
+                            isBurstSupported(CameraSelector.LENS_FACING_BACK) ||
+                                    isBurstSupported(CameraSelector.LENS_FACING_FRONT)
                             )) || isExtensionUsable(
                         FRONT_CAMERA_SELECTOR, CameraSelector.LENS_FACING_FRONT,
                         it.extensionMode, probeOnMiss = false

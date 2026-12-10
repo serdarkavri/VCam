@@ -644,7 +644,10 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE
 
         photofotoHdrSetting.visibility =
-            if (camConfig.isPhotonBurst && camConfig.currentMode == CameraMode.PHOTOFOTO) {
+            // Vcam Engine merges frames of one exposure only
+            if (camConfig.isPhotonBurst && camConfig.currentMode == CameraMode.PHOTOFOTO &&
+                !camConfig.useVcamEngine
+            ) {
                 View.VISIBLE
             } else {
                 View.GONE

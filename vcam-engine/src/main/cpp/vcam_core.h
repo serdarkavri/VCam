@@ -18,11 +18,49 @@ typedef struct {
     double merged_psnr;
     double white_balance_error;
     double merge_ms;
-    double demosaic_ms;
+    double pipeline_ms;
+    uint32_t pipeline_ok;
 } VcamSelfTestReport;
+
+// pipeline::Params
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    int32_t cfa;
+    float black[4];
+    float white;
+    float noise_scale;
+    float noise_offset;
+    float camera_neutral[3];
+    uint32_t own_white_balance;
+    float color_matrix[9];
+    const float *shading;
+    uint32_t shading_columns;
+    uint32_t shading_rows;
+    uint32_t full_width;
+    uint32_t full_height;
+    uint32_t crop_x;
+    uint32_t crop_y;
+    uint32_t rotation;
+    uint32_t mirror;
+    uint32_t style;
+} VcamParams;
+
+// pipeline::Report
+typedef struct {
+    uint32_t frames;
+    uint32_t reference;
+    float neutral[3];
+    float exposure_stops;
+    double merge_ms;
+    double develop_ms;
+} VcamReport;
 
 const char *vcam_core_version(void);
 int32_t vcam_core_self_test(VcamSelfTestReport *report);
+// 0, -1 for bad arguments, -2 for a sensor that is not Bayer
+int32_t vcam_process(const VcamParams *params, const uint16_t *const *frames, uint32_t count,
+                     uint8_t *out, uint32_t stride, VcamReport *report);
 
 #ifdef __cplusplus
 }

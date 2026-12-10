@@ -1,5 +1,6 @@
 package app.grapheneos.camera.capturer
 
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -20,7 +21,9 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
+import com.vcam.engine.VcamEngine
 import com.vcam.photon.PhotonEngine
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -38,10 +41,12 @@ private const val CAMERA_SWAP_MS = 3_000L
 private const val SHORTEST_FRAME_NS = 33_000_000L
 // Zoom ratio at which the Samsung HAL may move the preview to the telephoto lens
 private const val MAIN_LENS_MAX_ZOOM = 2.5f
+// JPEG quality of Vcam Engine photos when the photo quality setting is automatic
+private const val DEFAULT_QUALITY = 95
 
 /**
- * Night and PhotoFoto modes: a burst of RAW frames, merged by the PhotonCamera engine into one
- * JPEG, which then goes through the usual [ImageSaver]. Night mode (on cameras without a vendor
+ * Night and PhotoFoto modes: a burst of RAW frames, merged by the PhotonCamera engine or by Vcam
+ * Engine into one JPEG, which then goes through the usual [ImageSaver]. Night mode (on cameras without a vendor
  * night extension) uses a long shutter, PhotoFoto PhotonCamera's photo mode exposure. The burst
  * takes the camera away from CameraX for a moment, see [NightBurst].
  */
@@ -81,7 +86,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val zoom: Float,
         val rotationDegrees: Int,
         val focusDistance: Float?,
-        val style: PhotonEngine.Style,
+        val style: BurstStyle,
         val bracketing: Boolean,
         // Takes the camera from CameraX at once and meters less
         val lowLatency: Boolean,
@@ -89,6 +94,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val previewExposure: Pair<Long, Int>?,
         // Vcam's own white balance from the frames
         val ownWhiteBalance: Boolean,
+        // Developed by Vcam Engine instead of PhotonCamera
+        val vcam: Boolean,
     ) {
         // A low latency shot falls back to waiting for CameraX once
         var retried = false
@@ -101,7 +108,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
     // The shot being taken, from the shutter press until its frames are in. Main thread only.
     private var pending: Shot? = null
-    private var burst: NightBurst? = null
+    private var burst: NightBurst<*>? = null
     private var availabilityCallback: CameraManager.AvailabilityCallback? = null
     private val releaseTimeout = Runnable {
         pending?.let { fail(it, IllegalStateException("The camera was not released")) }
@@ -113,8 +120,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
     fun capture(imageCapture: ImageCapture, saver: ImageSaver) {
         val camera = capturer.camConfig.camera ?: return
 
+        val vcam = capturer.camConfig.useVcamEngine
         val shot = try {
-            PhotonEngine.init(activity)
+            if (!vcam) PhotonEngine.init(activity)
             val logical = Camera2Interop.getCameraCharacteristics(camera.cameraInfo)
             val zoom = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
             val lens = if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
@@ -160,11 +168,13 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 camera.cameraInfo.getSensorRotationDegrees(imageCapture.targetRotation),
                 preview?.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { focusable && sameLens },
                 if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
-                    PhotonEngine.Style.PHOTO
+                    BurstStyle.PHOTO
                 } else {
-                    PhotonEngine.Style.NIGHT
+                    BurstStyle.NIGHT
                 },
-                capturer.camConfig.currentMode == CameraMode.PHOTOFOTO && capturer.camConfig.photofotoHdr,
+                // Vcam Engine merges frames of one exposure only
+                !vcam && capturer.camConfig.currentMode == CameraMode.PHOTOFOTO &&
+                        capturer.camConfig.photofotoHdr,
                 lowLatency = lowLatency,
                 previewExposure = if (
                     lowLatency && meteredOnLens && previewTimeNs != null && previewIso != null
@@ -175,17 +185,22 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 },
                 ownWhiteBalance = capturer.camConfig.vcamWhiteBalance &&
                         capturer.camConfig.whiteBalance == CaptureRequest.CONTROL_AWB_MODE_AUTO,
+                vcam = vcam,
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
-                ImageCaptureException(ImageCapture.ERROR_UNKNOWN, "Photon engine failed to start", e)
+                ImageCaptureException(
+                    ImageCapture.ERROR_UNKNOWN,
+                    if (vcam) "Vcam Engine failed to start" else "Photon engine failed to start",
+                    e,
+                )
             )
             return
         }
 
         pending = shot
         activity.showMessage(
-            if (shot.style == PhotonEngine.Style.NIGHT) R.string.night_hold_still else R.string.hold_still
+            if (shot.style == BurstStyle.NIGHT) R.string.night_hold_still else R.string.hold_still
         )
         activity.cdTimer.showRemaining(expectedWaitMs(shot))
 
@@ -218,8 +233,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val result = lastResult.value
         val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
+        val engine: BurstEngine<*> = if (shot.vcam) VcamBurstEngine else PhotonBurstEngine
         val plan = if (timeNs != null && iso != null) {
-            PhotonEngine.plan(
+            engine.plan(
                 shot.style, shot.characteristics, shot.zoom, timeNs, iso, BURST_FRAMES, shot.bracketing,
             )
         } else {
@@ -296,27 +312,43 @@ class NightCapturer(private val capturer: ImageCapturer) {
     }
 
     private fun shoot(shot: Shot) {
-        burst = NightBurst(
-            shot.cameraId,
-            shot.physicalId,
-            shot.characteristics,
-            shot.rawSize,
-            shot.zoom,
-            shot.focusDistance,
-            capturer.camConfig.whiteBalance,
-            shot.style,
-            BURST_FRAMES,
-            shot.bracketing,
-            // Once the low latency open has failed, back to the full warm-up
-            shot.previewExposure.takeUnless { shot.retried },
-            shot.lowLatency && !shot.retried,
-            shot.ownWhiteBalance,
-            onShot = { frames, result, whiteBalance ->
-                mainExecutor.execute { onShot(shot, frames, result, whiteBalance) }
-            },
-            onError = { mainExecutor.execute { fail(shot, it) } },
-        ).apply { start(cameraManager) }
+        burst = if (shot.vcam) {
+            burstOf(shot, VcamBurstEngine) { frames, result, _ -> developVcam(shot, frames, result) }
+        } else {
+            burstOf(shot, PhotonBurstEngine) { frames, result, whiteBalance ->
+                processPhoton(shot, frames, result, whiteBalance)
+            }
+        }.apply { start(cameraManager) }
     }
+
+    private fun <F> burstOf(
+        shot: Shot,
+        engine: BurstEngine<F>,
+        process: (List<F>, TotalCaptureResult, CaptureRequest?) -> Unit,
+    ) = NightBurst(
+        engine,
+        shot.cameraId,
+        shot.physicalId,
+        shot.characteristics,
+        shot.rawSize,
+        shot.zoom,
+        shot.focusDistance,
+        capturer.camConfig.whiteBalance,
+        shot.style,
+        BURST_FRAMES,
+        shot.bracketing,
+        // Once the low latency open has failed, back to the full warm-up
+        shot.previewExposure.takeUnless { shot.retried },
+        shot.lowLatency && !shot.retried,
+        // Vcam Engine estimates the light itself, PhotonCamera reads it from a request
+        shot.ownWhiteBalance && !shot.vcam,
+        onShot = { frames, result, whiteBalance ->
+            mainExecutor.execute {
+                onShot(shot, engine, frames) { process(frames, result, whiteBalance) }
+            }
+        },
+        onError = { mainExecutor.execute { fail(shot, it) } },
+    )
 
     private fun fail(shot: Shot, cause: Exception) {
         if (pending !== shot) return
@@ -340,14 +372,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
         if (activity.isStarted) capturer.camConfig.startCamera(true)
     }
 
-    private fun onShot(
-        shot: Shot,
-        frames: List<PhotonEngine.Frame>,
-        result: TotalCaptureResult,
-        whiteBalance: CaptureRequest?,
-    ) {
+    private fun <F> onShot(shot: Shot, engine: BurstEngine<F>, frames: List<F>, process: () -> Unit) {
         if (pending !== shot || shot.saver.isCancelled) {
-            frames.forEach { it.release() }
+            frames.forEach { engine.release(it) }
             return
         }
         pending = null
@@ -355,42 +382,75 @@ class NightCapturer(private val capturer: ImageCapturer) {
         isProcessing = true
         capturer.onCaptureSuccess()
         activity.showMessage(
-            if (shot.style == PhotonEngine.Style.NIGHT) R.string.night_processing else R.string.photofoto_processing
+            if (shot.style == BurstStyle.NIGHT) R.string.night_processing else R.string.photofoto_processing
         )
         // Brings the preview back while the engine works
         restartPreview()
-        process(shot, frames, result, whiteBalance)
+        process()
     }
 
-    private fun process(
+    private fun processPhoton(
         shot: Shot,
         frames: List<PhotonEngine.Frame>,
         result: TotalCaptureResult,
         whiteBalance: CaptureRequest?,
     ) {
         val cacheDir = File(activity.applicationContext.cacheDir, "night")
+        runProcessing({ frames.forEach { it.release() } }) {
+            check(PhotonEngine.awaitReady()) { "Vulkan pipelines are unavailable" }
 
+            cacheDir.mkdirs()
+            val jpeg = PhotonEngine.process(
+                PhotonEngine.Burst(
+                    shot.physicalId ?: shot.cameraId, shot.characteristics, result,
+                    shot.rotationDegrees,
+                    if (shot.style == BurstStyle.NIGHT) PhotonEngine.Style.NIGHT else PhotonEngine.Style.PHOTO,
+                    frames, whiteBalance,
+                ),
+                File(cacheDir, "night_${System.currentTimeMillis()}"),
+            )
+            val bytes = jpeg.readBytes()
+            jpeg.delete()
+            shot.saver.saveRenderedJpeg(bytes)
+        }
+    }
+
+    private fun developVcam(shot: Shot, frames: List<VcamFrame>, result: TotalCaptureResult) {
+        val quality = capturer.camConfig.photoQuality.takeIf { it in 1..100 } ?: DEFAULT_QUALITY
+        runProcessing({ frames.forEach(VcamBurstEngine::release) }) {
+            val burst = VcamDevelop.burst(
+                shot.characteristics, result, frames, shot.rotationDegrees, shot.style,
+                shot.ownWhiteBalance,
+            )
+            val bitmap = Bitmap.createBitmap(
+                burst.outputWidth(), burst.outputHeight(), Bitmap.Config.ARGB_8888,
+            )
+            try {
+                Log.d(TAG, "Vcam Engine: ${VcamEngine.process(burst, bitmap)}")
+                val jpeg = ByteArrayOutputStream().use { out ->
+                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+                        "Unable to encode the photo"
+                    }
+                    out.toByteArray()
+                }
+                shot.saver.saveRenderedJpeg(jpeg)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    // One engine run on the processing thread; [release] frees the frames whatever happens
+    private fun runProcessing(release: () -> Unit, work: () -> Unit) {
         processingExecutor.execute {
             try {
-                check(PhotonEngine.awaitReady()) { "Vulkan pipelines are unavailable" }
-
-                cacheDir.mkdirs()
-                val jpeg = PhotonEngine.process(
-                    PhotonEngine.Burst(
-                        shot.physicalId ?: shot.cameraId, shot.characteristics, result,
-                        shot.rotationDegrees, shot.style, frames, whiteBalance,
-                    ),
-                    File(cacheDir, "night_${System.currentTimeMillis()}"),
-                )
-                val bytes = jpeg.readBytes()
-                jpeg.delete()
-                shot.saver.saveRenderedJpeg(bytes)
+                work()
             } catch (e: Throwable) {
-                // The engine logs its own failures instead of throwing them
+                // PhotonCamera logs its own failures instead of throwing them
                 val failure = RuntimeException("${e.message}\n\n${recentLog()}", e)
                 mainExecutor.execute { capturer.onNightProcessingError(failure) }
             } finally {
-                frames.forEach { it.release() }
+                release()
                 mainExecutor.execute {
                     isProcessing = false
                     activity.stopBurstAnimation()

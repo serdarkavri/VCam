@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.13.0
+
+- Vcam Engine fotoğraf işliyor: ek ayarlar > Engines > "Vcam Engine" anahtarı (varsayılan kapalı; değişince önbellek silinir, uygulama yeniden başlar). Açıkken Gece ve PhotoFoto burst'ü Photon yerine Vcam Engine ile işlenir. Photon motoru yüklenmez, Vulkan ve arm64 gerekmez: RAW veren her Bayer sensörlü cihazda çalışması hedefleniyor.
+- Hat (Rust, tüm çekirdeklerde): en net referans kare (ilk 3'ten), bütün karenin kayması sonra 32x32 piksellik parçalar halinde hizalama, gürültü modeline göre ağırlıklı birleştirme (hareket eden yerlerde hayalet yok), lens gölgesi haritası, beyaz dengesi (kameranınki ya da "Vcam white balance" açıksa kendi tahmini), Malvar-He-Cutler demosaic, kameranın renk matrisi, kenar korumalı yerel ton eşleme (gölgeler açılır, parlaklar bastırılır, doku korunur), kroma gürültü azaltma, gürültü eşikli keskinleştirme. Gece ve fotoğraf için ayrı ayar seti.
+- Vcam Engine'de "Enhanced dynamic range" yok (tek pozlamalı birleştirme); anahtar gizlenir.
+- Gece/PhotoFoto burst kodu motordan bağımsız (`BurstEngine`): Photon yolu aynı kaldı.
+- "Vcam Engine test" artık tam hattı da çalıştırıp süresini gösterir.
+
 ## v1.12.0
 
 - Vcam Engine, ilk adım: yeni `:vcam-engine` modülü. Çekirdek Rust'ta (bağımlılıksız; burst hizalama ve birleştirme, beyaz dengesi, demosaic), Android'e C++ JNI katmanıyla bağlanır. GPU istemez, arm64-v8a, armeabi-v7a ve x86_64 için derlenir. Henüz çekimde kullanılmıyor.

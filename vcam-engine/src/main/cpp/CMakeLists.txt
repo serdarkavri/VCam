@@ -18,6 +18,6 @@ set_target_properties(vcam_core PROPERTIES IMPORTED_LOCATION "${VCAM_CORE_LIB}")
 
 add_library(vcamengine SHARED vcam_jni.cpp device_info.cpp)
 target_compile_options(vcamengine PRIVATE -Wall -Wextra -O2)
-target_link_libraries(vcamengine PRIVATE vcam_core log dl m)
+target_link_libraries(vcamengine PRIVATE vcam_core jnigraphics log dl m)
 # Only the JNI entry points need to be visible
 target_link_options(vcamengine PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)

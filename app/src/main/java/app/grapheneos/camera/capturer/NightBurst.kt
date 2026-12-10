@@ -22,7 +22,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.Surface
-import com.vcam.photon.PhotonEngine
 
 private const val TAG = "NightBurst"
 
@@ -46,7 +45,9 @@ private const val TIMEOUT_MS = 15_000L
  * is also where [onShot] or [onError] is called, at most once and with the camera already closed.
  * [close] may be called from any thread and returns with the camera closed.
  */
-class NightBurst(
+class NightBurst<F>(
+    // Plans the burst and keeps its frames
+    private val engine: BurstEngine<F>,
     private val cameraId: String,
     // A lens of a logical camera to stream from; [characteristics] are then that lens's own
     private val physicalId: String?,
@@ -56,7 +57,7 @@ class NightBurst(
     private val zoom: Float,
     private val focusDistance: Float?,
     private val awbMode: Int,
-    private val style: PhotonEngine.Style,
+    private val style: BurstStyle,
     private val maxFrames: Int,
     // Every third frame brighter, for the shadows
     private val bracketing: Boolean,
@@ -67,7 +68,7 @@ class NightBurst(
     // Vcam's own white balance from the frames instead of the camera's
     private val ownWhiteBalance: Boolean,
     // The frames, one frame's result, and a request carrying Vcam's white balance, if any
-    private val onShot: (List<PhotonEngine.Frame>, TotalCaptureResult, CaptureRequest?) -> Unit,
+    private val onShot: (List<F>, TotalCaptureResult, CaptureRequest?) -> Unit,
     private val onError: (Exception) -> Unit,
 ) {
     private var closed = false
@@ -79,7 +80,7 @@ class NightBurst(
     private var burstStartedAt = 0L
     private var frameCount = 0
 
-    private val frames = ArrayList<PhotonEngine.Frame>()
+    private val frames = ArrayList<F>()
     private val results = HashMap<Long, TotalCaptureResult>()
     private var failedCaptures = 0
     private var lostImages = 0
@@ -105,7 +106,7 @@ class NightBurst(
         device = null
         rawReader?.close()
         warmUpReader?.close()
-        frames.forEach { it.release() }
+        frames.forEach { engine.release(it) }
         frames.clear()
     }
 
@@ -250,7 +251,7 @@ class NightBurst(
         val meteredIso = previewExposure?.second ?: checkNotNull(
             lens.get(CaptureResult.SENSOR_SENSITIVITY) ?: result.get(CaptureResult.SENSOR_SENSITIVITY)
         )
-        val plan = PhotonEngine.plan(
+        val plan = engine.plan(
             style, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
         )
         Log.d(
@@ -327,15 +328,7 @@ class NightBurst(
 
     private fun takeImage(reader: ImageReader) {
         val image = reader.acquireNextImage() ?: return
-        image.use {
-            val plane = it.planes[0]
-            frames.add(
-                PhotonEngine.copyFrame(
-                    characteristics, plane.buffer, it.width, it.height,
-                    plane.rowStride, it.timestamp, zoom,
-                )
-            )
-        }
+        image.use { frames.add(engine.copyFrame(characteristics, it, zoom)) }
         finishIfComplete()
     }
 
@@ -343,20 +336,21 @@ class NightBurst(
         // Nothing to finish before the burst is under way
         if (frameCount == 0) return
         if (results.size + failedCaptures < frameCount) return
-        val usable = frames.filter { results.containsKey(it.timestampNs()) }
+        val usable = frames.filter { results.containsKey(engine.timestampNs(it)) }
         if (usable.size < results.size - lostImages) return
 
         check(usable.size >= FEWEST_USABLE_FRAMES) {
             "Only ${usable.size} of $frameCount frames arrived"
         }
         for (frame in usable) {
-            val result = results.getValue(frame.timestampNs())
-            frame.setExposure(
+            val result = results.getValue(engine.timestampNs(frame))
+            engine.setExposure(
+                frame,
                 checkNotNull(result.get(CaptureResult.SENSOR_EXPOSURE_TIME)),
                 checkNotNull(result.get(CaptureResult.SENSOR_SENSITIVITY)),
             )
         }
-        val first = results.getValue(usable.minOf { it.timestampNs() })
+        val first = results.getValue(usable.minOf { engine.timestampNs(it) })
         Log.d(
             TAG, "${usable.size} frames in " +
                     "${SystemClock.elapsedRealtime() - burstStartedAt} ms"
@@ -374,11 +368,11 @@ class NightBurst(
     // balance in PhotonCamera. Built while the camera is still open, never sent. A failure here
     // only costs the shot its own white balance.
     private fun whiteBalanceRequest(
-        usable: List<PhotonEngine.Frame>,
+        usable: List<F>,
         first: TotalCaptureResult,
     ): CaptureRequest? = try {
-        val frame = usable.minBy { it.timestampNs() }
-        PhotonEngine.neutralPoint(characteristics, first, frame)?.let { neutral ->
+        val frame = usable.minBy { engine.timestampNs(it) }
+        engine.neutralPoint(characteristics, first, frame)?.let { neutral ->
             checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(checkNotNull(rawReader).surface)
                 set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)

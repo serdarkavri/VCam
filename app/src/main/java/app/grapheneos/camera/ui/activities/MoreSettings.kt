@@ -108,6 +108,12 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
             )
         }
         binding.photonEngineSetting.setOnClickListener { photonEngineSwitch.performClick() }
+        val vcamEngineSwitch = binding.vcamEngineSwitch
+        vcamEngineSwitch.isChecked = camConfig.vcamEngineEnabled
+        vcamEngineSwitch.setOnClickListener {
+            confirmEngineSwitch(vcamEngineSwitch, CamConfig.SettingValues.Key.VCAM_ENGINE)
+        }
+        binding.vcamEngineSetting.setOnClickListener { vcamEngineSwitch.performClick() }
 
         val sIAPToggle = binding.saveImageAsPreviewToggle
 

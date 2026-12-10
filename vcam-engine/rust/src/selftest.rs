@@ -4,9 +4,9 @@
 use std::time::Instant;
 
 use crate::awb::neutral_point;
-use crate::demosaic::bilinear;
 use crate::merge::{Merger, Noise};
 use crate::parallel::threads;
+use crate::pipeline::{process, Params};
 use crate::raw::{Cfa, Plane};
 
 const WIDTH: usize = 1600;
@@ -29,7 +29,10 @@ pub struct Report {
     /// Largest error of the estimated light, R/G or B/G, in percent.
     pub white_balance_error: f64,
     pub merge_ms: f64,
-    pub demosaic_ms: f64,
+    /// The whole pipeline on the burst as 10-bit RAW: merge, colour, tone, finish.
+    pub pipeline_ms: f64,
+    /// Whether the pipeline produced an image.
+    pub pipeline_ok: u32,
 }
 
 /// xorshift64*: repeatable noise without a dependency.
@@ -122,10 +125,7 @@ pub fn run() -> Report {
     let merged = merger.finish();
     let merge_ms = started.elapsed().as_secs_f64() * 1000.0;
 
-    let started = Instant::now();
-    let rgb = bilinear(&merged);
-    let demosaic_ms = started.elapsed().as_secs_f64() * 1000.0;
-    debug_assert_eq!(rgb.data.len(), WIDTH * HEIGHT * 3);
+    let (pipeline_ms, pipeline_ok) = run_pipeline(&reference_raw(&truth, &mut random), &frames);
 
     let white_balance_error = match neutral_point(&truth, None) {
         Some(n) => {
@@ -145,8 +145,73 @@ pub fn run() -> Report {
         merged_psnr: psnr(&merged, &truth),
         white_balance_error,
         merge_ms,
-        demosaic_ms,
+        pipeline_ms,
+        pipeline_ok: pipeline_ok as u32,
     }
+}
+
+const BLACK: f32 = 64.0;
+const WHITE: f32 = 1023.0;
+
+fn to_raw(plane: &Plane) -> Vec<u16> {
+    plane.data.iter().map(|&v| (BLACK + v * (WHITE - BLACK)).round().clamp(0.0, WHITE) as u16).collect()
+}
+
+/// A fresh noisy reference: the merged one above was moved into the merger.
+fn reference_raw(truth: &Plane, random: &mut Random) -> Vec<u16> {
+    let mut plane = truth.clone();
+    for v in plane.data.iter_mut() {
+        *v += (NOISE.scale * *v + NOISE.offset).sqrt() * random.gaussian();
+    }
+    to_raw(&plane)
+}
+
+fn run_pipeline(reference: &[u16], others: &[Plane]) -> (f64, bool) {
+    let raws: Vec<Vec<u16>> = others.iter().map(to_raw).collect();
+    let mut frames: Vec<&[u16]> = vec![reference];
+    frames.extend(raws.iter().map(|r| r.as_slice()));
+    let params = Params {
+        width: WIDTH as u32,
+        height: HEIGHT as u32,
+        cfa: 0,
+        black: [BLACK; 4],
+        white: WHITE,
+        noise_scale: NOISE.scale,
+        noise_offset: NOISE.offset,
+        camera_neutral: LIGHT,
+        own_white_balance: 1,
+        color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        shading: std::ptr::null(),
+        shading_columns: 0,
+        shading_rows: 0,
+        full_width: WIDTH as u32,
+        full_height: HEIGHT as u32,
+        crop_x: 0,
+        crop_y: 0,
+        rotation: 90,
+        mirror: 0,
+        style: 0,
+    };
+    let mut out = vec![0u8; WIDTH * HEIGHT * 4];
+    let started = Instant::now();
+    let result = process(&params, &frames, &mut out, HEIGHT * 4);
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    #[cfg(test)]
+    if let Ok(path) = std::env::var("VCAM_DUMP") {
+        // Binary PPM of the output, for a look at it
+        let mut ppm = format!("P6 {HEIGHT} {WIDTH} 255\n").into_bytes();
+        ppm.extend(out.chunks(4).flat_map(|p| p[..3].to_vec()));
+        std::fs::write(path, ppm).unwrap();
+    }
+    // Grey patches of the scene come out grey
+    let ok = result.is_ok() && {
+        let px = |x: usize, y: usize| &out[(y * HEIGHT + x) * 4..(y * HEIGHT + x) * 4 + 3];
+        // Output is rotated: source (WIDTH / 2 + 32, HEIGHT / 2 + 32) lies at (HEIGHT / 2 - 33, WIDTH / 2 + 32)
+        let p = px(HEIGHT / 2 - 33, WIDTH / 2 + 32);
+        let spread = p.iter().max().unwrap() - p.iter().min().unwrap();
+        spread < 16
+    };
+    (ms, ok)
 }
 
 #[cfg(test)]
@@ -157,5 +222,6 @@ mod tests {
         println!("{report:?}");
         assert!(report.merged_psnr > report.single_psnr + 3.0);
         assert!(report.white_balance_error < 10.0);
+        assert_eq!(report.pipeline_ok, 1);
     }
 }

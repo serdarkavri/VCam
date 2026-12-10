@@ -20,8 +20,13 @@ pub struct Noise {
 const TILE: usize = 16;
 /// Coarse level: quarter resolution reduced this much again.
 const COARSE: usize = 4;
-/// Coarse search radius, in coarse pixels (16 quarter-resolution, 32 RAW pixels).
+/// Coarse search radius around the global shift, in coarse pixels (16 quarter-resolution, 32 RAW
+/// pixels).
 const COARSE_RADIUS: i32 = 4;
+/// Coarsest level, for the shift of the whole frame: the coarse level reduced this much again.
+const TINY: usize = 4;
+/// Global search radius, in tiny pixels (256 RAW pixels).
+const GLOBAL_RADIUS: i32 = 8;
 /// Fine search radius around the coarse shift, in quarter-resolution pixels.
 const FINE_RADIUS: i32 = 2;
 /// How many noise deviations a difference may reach before a frame's weight drops off.
@@ -120,6 +125,7 @@ pub struct Merger {
     reference: Plane,
     ref_quarter: Img,
     ref_coarse: Img,
+    ref_tiny: Img,
     sum: Vec<f32>,
     // One per quad: the four samples of a quad always move together
     weight: Vec<f32>,
@@ -131,14 +137,20 @@ impl Merger {
     pub fn new(reference: Plane, noise: Noise) -> Merger {
         let ref_quarter = quarter(&reference);
         let ref_coarse = downsample(&ref_quarter, COARSE);
+        let ref_tiny = downsample(&ref_coarse, TINY);
         let sum = reference.data.clone();
         let weight = vec![1f32; ref_quarter.data.len()];
-        Merger { reference, ref_quarter, ref_coarse, sum, weight, noise, frames: 1 }
+        Merger { reference, ref_quarter, ref_coarse, ref_tiny, sum, weight, noise, frames: 1 }
     }
 
     /// Tile shifts of [alt] against the reference, in quarter-resolution pixels.
     pub fn align(&self, alt: &Img) -> Vec<(i32, i32)> {
         let alt_coarse = downsample(alt, COARSE);
+        // A hand that moved between frames moves the whole frame first
+        let alt_tiny = downsample(&alt_coarse, TINY);
+        let size = self.ref_tiny.width.max(self.ref_tiny.height);
+        let global = best_shift(&self.ref_tiny, &alt_tiny, 0, 0, size, (0, 0), GLOBAL_RADIUS);
+        let global = (global.0 * TINY as i32, global.1 * TINY as i32);
         let tiles_x = self.ref_quarter.width.div_ceil(TILE);
         let tiles_y = self.ref_quarter.height.div_ceil(TILE);
         let mut shifts = vec![(0i32, 0i32); tiles_x * tiles_y];
@@ -156,7 +168,7 @@ impl Merger {
                         cx,
                         cy,
                         coarse_tile,
-                        (0, 0),
+                        global,
                         COARSE_RADIUS,
                     );
                     let center = (coarse.0 * COARSE as i32, coarse.1 * COARSE as i32);

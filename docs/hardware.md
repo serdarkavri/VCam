@@ -28,4 +28,12 @@ Yakınlaştırmada (PhotoFoto 0.6x, 3x, 5x) ayrı lens kullanmak için kameranı
 
 ## Vcam Engine
 
-Hedef, Vulkan'a ve özel GPU sürücüsüne bağlı olmadan her Android cihazda çalışmak (bkz. `ROADMAP.md` Faz 9). Gece ve PhotoFoto'nun Photon'a uygun olmayan cihazlarda bu motorla çalışması planlanıyor.
+Ek ayarlar > Engines > "Vcam Engine" açıkken Gece ve PhotoFoto bu motorla işlenir. Her şey işlemcide (Rust, tüm çekirdekler) yapılır:
+
+- **İşlemci mimarisi:** arm64-v8a, armeabi-v7a (32 bit) ve x86_64.
+- **GPU ve Vulkan gerekmez.**
+- **Kamera RAW vermeli** ve sensör Bayer düzeninde olmalı (RGGB, GRBG, GBRG, BGGR). Tek renkli ve RGB-IR sensörler desteklenmiyor.
+- **Bellek:** 12 MP'de 15 kare ~360 MB, işleme sırasında ek ~250 MB. 4 GB RAM'li telefonlarda sorun çıkabilir.
+- **Süre:** S25 Ultra'da sentetik 1.9 MP 8 karelik burst ~0.25 s. 12 MP 15 kare için birkaç saniye beklenir; yavaş işlemcilerde daha uzun.
+
+"Vcam Engine test" düğmesi motorun o cihazda yüklenip çalıştığını, gürültü kazancını ve süreyi gösterir.

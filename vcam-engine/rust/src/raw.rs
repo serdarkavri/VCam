@@ -1,5 +1,7 @@
 //! Bayer RAW frames as the camera delivers them, and the normalised planes the engine works on.
 
+use crate::parallel::{bands, threads};
+
 /// Colour filter arrangement, in the order of Android's `SENSOR_INFO_COLOR_FILTER_ARRANGEMENT`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cfa {
@@ -82,18 +84,26 @@ impl Plane {
 impl RawFrame<'_> {
     pub fn normalized(&self) -> Plane {
         let mut plane = Plane::new(self.width, self.height, self.cfa);
+        self.normalize_into(&mut plane);
+        plane
+    }
+
+    /// Writes the frame into [plane], which must have its size.
+    pub fn normalize_into(&self, plane: &mut Plane) {
         let mut scale = [0f32; 4];
         for (i, s) in scale.iter_mut().enumerate() {
             *s = 1.0 / (self.white - self.black[i]).max(1.0);
         }
-        for y in 0..self.height {
-            let row = &self.data[y * self.width..(y + 1) * self.width];
-            let out = &mut plane.data[y * self.width..(y + 1) * self.width];
-            for x in 0..self.width {
-                let i = quad_index(x, y);
-                out[x] = (row[x] as f32 - self.black[i]) * scale[i];
+        let width = self.width;
+        bands(&mut plane.data, width, threads(), |first_row, rows| {
+            for (i, out) in rows.chunks_mut(width).enumerate() {
+                let y = first_row + i;
+                let row = &self.data[y * width..(y + 1) * width];
+                for x in 0..width {
+                    let q = quad_index(x, y);
+                    out[x] = (row[x] as f32 - self.black[q]) * scale[q];
+                }
             }
-        }
-        plane
+        });
     }
 }
