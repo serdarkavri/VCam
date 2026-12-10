@@ -25,3 +25,7 @@ Yakınlaştırmada (PhotoFoto 0.6x, 3x, 5x) ayrı lens kullanmak için kameranı
 - Bir tag ancak kamera onu `availableCaptureRequestKeys` içinde listeliyorsa kullanılır. Listelenmeyen tag isimle kurulmaz.
 - Fotoğraf tag'leri (`enableMFNR`, `enableQLL`) Qualcomm (Snapdragon) kamera hattına ait, Exynos'lu Samsung'larda yok.
 - 60 fps video tag'leri ve gizli 20/90 kamera id'leri modele göre değişir. Kullanıcının A serisi telefonunda hiçbiri listelenmedi, bu yüzden "Samsung tags" mesajı çıkmadı.
+
+## VcamPlus
+
+Photon motorunun üstünde çalışır, donanım koşulları Gece ve PhotoFoto (Photon) ile aynı: arm64, Vulkan, RAW veren kamera. Renk tablosu S25 Ultra ölçümlerine göre; başka telefonlarda ön kamera renkleri farklı çıkabilir.

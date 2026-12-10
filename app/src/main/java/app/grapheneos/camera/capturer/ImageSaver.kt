@@ -19,6 +19,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.internal.compat.workaround.ExifRotationAvailability
 import androidx.camera.core.internal.utils.ImageUtil
 import androidxc.camera.core.impl.utils.Exif
+import androidxc.exifinterface.media.ExifInterface
 import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.CapturedItem
 import app.grapheneos.camera.IMAGE_NAME_PREFIX
@@ -79,6 +80,9 @@ class ImageSaver(
 
     var isCancelled = false
         private set
+
+    // EXIF software tag of a photo the app rendered itself, when it says which engine
+    var software: String? = null
 
     fun cancelCaptureRequest() {
         isCancelled = true
@@ -330,6 +334,7 @@ class ImageSaver(
             exifInterface.clearExif()
         } else {
             exifInterface.fixExif(captureTime)
+            software?.let { exifInterface.setAttribute(ExifInterface.TAG_SOFTWARE, it) }
         }
 
         // location metadata setting intentionally ignores the "clear EXIF after capture" setting

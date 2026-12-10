@@ -30,6 +30,7 @@ import app.grapheneos.camera.util.storageLocationToUiString
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.vcam.photon.PhotonEngine
+import com.vcam.photon.VcamPlus
 import kotlin.concurrent.thread
 
 open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
@@ -93,7 +94,17 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
 
         // The engine writes its own preferences, which a lock screen session must not do.
         binding.photonSelfTest.visibility = if (showStorageSettings) View.VISIBLE else View.GONE
-        binding.photonSelfTest.setOnClickListener { runPhotonSelfTest() }
+        binding.photonSelfTest.setOnClickListener {
+            runEngineSelfTest(binding.photonSelfTest, R.string.photon_self_test) {
+                PhotonEngine.selfTest()
+            }
+        }
+        binding.vcamPlusSelfTest.visibility = binding.photonSelfTest.visibility
+        binding.vcamPlusSelfTest.setOnClickListener {
+            runEngineSelfTest(binding.vcamPlusSelfTest, R.string.vcam_plus_self_test) {
+                VcamPlus.selfTest(applicationContext)
+            }
+        }
 
         // Restarting the app from the lock screen would leave the secure session
         binding.engineSettings.visibility = if (showStorageSettings) View.VISIBLE else View.GONE
@@ -106,6 +117,12 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
             )
         }
         binding.photonEngineSetting.setOnClickListener { photonEngineSwitch.performClick() }
+        val vcamPlusSwitch = binding.vcamPlusSwitch
+        vcamPlusSwitch.isChecked = camConfig.vcamPlusEnabled
+        vcamPlusSwitch.setOnClickListener {
+            confirmEngineSwitch(vcamPlusSwitch, CamConfig.SettingValues.Key.VCAM_PLUS)
+        }
+        binding.vcamPlusSetting.setOnClickListener { vcamPlusSwitch.performClick() }
         val sIAPToggle = binding.saveImageAsPreviewToggle
 
         sIAPToggle.isChecked = camConfig.saveImageAsPreviewed
@@ -356,23 +373,22 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         } else false
     }
 
-    private fun runPhotonSelfTest() {
-        val button = binding.photonSelfTest
+    private fun runEngineSelfTest(button: Button, title: Int, test: () -> String) {
         button.isEnabled = false
         button.setText(R.string.photon_self_test_running)
 
         val started = runCatching { PhotonEngine.init(this) }
 
         thread {
-            val report = started.mapCatching { PhotonEngine.selfTest() }
+            val report = started.mapCatching { test() }
                 .getOrElse { it.stackTraceToString().take(1500) }
 
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 button.isEnabled = true
-                button.setText(R.string.photon_self_test)
+                button.setText(title)
                 MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.photon_self_test)
+                    .setTitle(title)
                     .setMessage(report)
                     .setPositiveButton(R.string.ok, null)
                     .show()

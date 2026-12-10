@@ -4,6 +4,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
 import android.media.Image
 import com.vcam.photon.PhotonEngine
+import com.vcam.photon.VcamPlus
 
 enum class BurstStyle {
     /** A short handheld shutter, fewer frames in good light. */
@@ -54,7 +55,8 @@ interface BurstEngine<F> {
         null
 }
 
-object PhotonBurstEngine : BurstEngine<PhotonEngine.Frame> {
+/** PhotonCamera's engine, planning its own bursts or VcamPlus's quicker ones. */
+class PhotonBurstEngine(private val vcamPlus: Boolean) : BurstEngine<PhotonEngine.Frame> {
     override val supportsBracketing = true
 
     override fun plan(
@@ -70,9 +72,15 @@ object PhotonBurstEngine : BurstEngine<PhotonEngine.Frame> {
             BurstStyle.PHOTO -> PhotonEngine.Style.PHOTO
             BurstStyle.NIGHT -> PhotonEngine.Style.NIGHT
         }
-        val plan = PhotonEngine.plan(
-            photonStyle, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
-        )
+        val plan = if (vcamPlus) {
+            VcamPlus.plan(
+                photonStyle, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
+            )
+        } else {
+            PhotonEngine.plan(
+                photonStyle, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
+            )
+        }
         return BurstPlan(
             plan.timeNs, plan.iso, plan.frames, plan.brightTimeNs, plan.brightIso, plan::isBright,
         )

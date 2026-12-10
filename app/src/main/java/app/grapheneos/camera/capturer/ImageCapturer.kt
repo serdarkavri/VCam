@@ -84,7 +84,7 @@ class ImageCapturer(val mActivity: MainActivity) {
             return
         }
 
-        if (camConfig.isPhotonBurst && nightCapturer.isProcessing) {
+        if (camConfig.isPhotonBurst && nightCapturer.isBusy) {
             mActivity.showMessage(R.string.night_busy)
             return
         }

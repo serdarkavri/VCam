@@ -4,6 +4,11 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
 ## v1.16.0
 
+- Yeni motor: **VcamPlus** (Ek ayarlar > Engines > "VcamPlus", varsayılan kapalı; değişince önbellek silinir, uygulama yeniden başlar). PhotonCamera motorunun birleştirme ve render hattını kullanır (`photon-core`, `VcamPlus.java`), Gece ve PhotoFoto'da Photon'un yerine geçer. "VcamPlus Test" düğmesi motoru ve renk tablolarını denetler.
+- Hız: kamera CameraX'ten beklemeden devralınır, ışık önizlemeden ölçülür; PhotoFoto 6-10 kare (Photon 8-15), gece 12 kare ve en çok 1/8 s (Photon 15 kare, 1/3 s). İşleme kamera kapanmayı beklemeden başlar (Photon için de). Çekim biter bitmez vizör geri gelir ve bir önceki fotoğraf işlenirken yeniden çekilebilir.
+- Renk, ön kamera: yeşilimsi sapma giderildi, gölgeler derinleştirildi, cilt ve yumuşak renklerin doygunluğu azaltıldı. Değerler aynı sahnede stok Samsung fotoğrafıyla yamalar ölçülerek seçildi. Arka kamerada yalnız gölgeler hafifçe derinleşir, renkler Photon'unki. Düzeltme render hattının sonunda bir renk tablosu (LUT) olarak uygulanır, süre eklemez.
+- VcamPlus fotoğraflarının EXIF yazılım alanı "VcamPlus".
+- Kare sayısı azaldığı için karanlıkta Photon'a göre daha fazla gren beklenir. Süre ve görüntü gerçek cihazda henüz doğrulanmadı.
 - Vcam Engine (Rust) ve VCam Engine+ (C++) projeden kaldırıldı: cihazdaki fotoğraflarda başarısız bulundu (kullanıcı kararı). `vcam-engine` modülü, "Vcam Engine" ve "VCam Engine+" anahtarları, "Vcam Engine test" düğmesi ve CI'daki Rust/C++ adımları gitti. Gece ve PhotoFoto yine PhotonCamera motoruyla işlenir. Ön kamerada Photon için 1/30 s poz sınırı kaldı.
 
 ## v1.15.0

@@ -128,6 +128,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val SAMSUNG_TAGS = "samsung_tags"
             const val PHOTON_ENGINE = "photon_engine"
+            const val VCAM_PLUS = "vcam_plus_engine"
             const val HDR_VIDEO = "hdr_video"
             const val FPS_60 = "fps_60"
             const val SCAN = "scan"
@@ -188,6 +189,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val VCAM_WHITE_BALANCE = false
             const val SAMSUNG_TAGS = false
             const val PHOTON_ENGINE = true
+            const val VCAM_PLUS = false
 
             // Off until HLG10 recording is verified on a real device
             const val HDR_VIDEO = false
@@ -375,8 +377,15 @@ class CamConfig(private val mActivity: MainActivity) {
         SettingValues.Key.PHOTON_ENGINE,
         SettingValues.Default.PHOTON_ENGINE
     )
+    // VcamPlus runs on PhotonCamera's engine and takes its place while on
+    val vcamPlusEnabled = commonPref.getBoolean(
+        SettingValues.Key.VCAM_PLUS,
+        SettingValues.Default.VCAM_PLUS
+    )
+
     // PhotonCamera's native code is arm64 only and needs Vulkan, checked when it processes
-    private val isPhotonUsable = photonEngineEnabled && "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
+    private val isPhotonUsable = (photonEngineEnabled || vcamPlusEnabled) &&
+            "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
 
     private lateinit var modePref: SharedPreferences
 

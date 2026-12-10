@@ -123,9 +123,12 @@ public final class PhotonEngine {
         final List<Frame> frames;
         // In place of the result's own request: HDRX takes a white balance from its gains
         final CaptureRequest request;
+        // Rendered with VcamPlus's colours
+        final boolean vcamPlus;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
-                     int rotationDegrees, Style style, List<Frame> frames, CaptureRequest request) {
+                     int rotationDegrees, Style style, List<Frame> frames, CaptureRequest request,
+                     boolean vcamPlus) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
@@ -133,6 +136,7 @@ public final class PhotonEngine {
             this.style = style;
             this.frames = frames;
             this.request = request;
+            this.vcamPlus = vcamPlus;
         }
     }
 
@@ -158,6 +162,28 @@ public final class PhotonEngine {
     private static final double WB_LOWEST = 0.2;
     private static final double WB_HIGHEST = 5.0;
 
+    /** The longest shutters and the frame counts, which tell the engines' bursts apart. */
+    static class Limits {
+        final long nightNs;
+        final long frontNightNs;
+        final long photoNs;
+        final long frontPhotoNs;
+
+        Limits(long nightNs, long frontNightNs, long photoNs, long frontPhotoNs) {
+            this.nightNs = nightNs;
+            this.frontNightNs = frontNightNs;
+            this.photoNs = photoNs;
+            this.frontPhotoNs = frontPhotoNs;
+        }
+
+        int frames(Style style, boolean front, int meteredIso, int analogIso, int maxFrames) {
+            return frameCount(style, meteredIso, analogIso, maxFrames);
+        }
+    }
+
+    private static final Limits PHOTON_LIMITS = new Limits(NIGHT_LONGEST_NS,
+            FRONT_NIGHT_LONGEST_NS, PHOTO_LONGEST_NS, FRONT_PHOTO_LONGEST_NS);
+
     private PhotonEngine() {
     }
 
@@ -169,6 +195,13 @@ public final class PhotonEngine {
      */
     public static Plan plan(Style style, CameraCharacteristics characteristics, float zoom,
                             long meteredTimeNs, int meteredIso, int maxFrames, boolean bracketing) {
+        return plan(style, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
+                PHOTON_LIMITS);
+    }
+
+    static Plan plan(Style style, CameraCharacteristics characteristics, float zoom,
+                     long meteredTimeNs, int meteredIso, int maxFrames, boolean bracketing,
+                     Limits limits) {
         Range<Long> times = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
         Range<Integer> isos = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         Integer analog = characteristics.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY);
@@ -186,7 +219,7 @@ public final class PhotonEngine {
         Integer facing = characteristics.get(CameraCharacteristics.LENS_FACING);
         boolean front = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
         if (style == Style.NIGHT) {
-            long longest = front ? FRONT_NIGHT_LONGEST_NS : NIGHT_LONGEST_NS;
+            long longest = front ? limits.frontNightNs : limits.nightNs;
             pair.applyShutterPriorityCurve(Math.min(NIGHT_RAMP_START_NS, longest), longest,
                     SHUTTER_RAMP_STOPS);
             if (pair.normalizedIso() >= 12700.0 / NIGHT_ISO_SCALE) pair.ReduceIso();
@@ -194,7 +227,7 @@ public final class PhotonEngine {
         } else {
             // A longer lens shakes more: the reciprocal rule from a 24 mm baseline
             double scale = Math.min(focalScale(characteristics, zoom), 1.0);
-            long longest = (long) ((front ? FRONT_PHOTO_LONGEST_NS : PHOTO_LONGEST_NS) * scale);
+            long longest = (long) ((front ? limits.frontPhotoNs : limits.photoNs) * scale);
             long rampStart = Math.min((long) (PHOTO_RAMP_START_NS * scale), longest);
             pair.applyShutterPriorityCurve(rampStart, longest, SHUTTER_RAMP_STOPS);
             if (pair.normalizedIso() >= 12700.0 / PHOTO_ISO_SCALE) pair.ReduceIso();
@@ -206,7 +239,8 @@ public final class PhotonEngine {
         if (bracketing) bright.ExpoCompensateLowerExpo2(1.0 / BRACKET_LIGHT);
         pair.denormalizeSystem();
         bright.denormalizeSystem();
-        return new Plan(pair.exposure, pair.iso, frameCount(style, meteredIso, analog, maxFrames),
+        return new Plan(pair.exposure, pair.iso,
+                limits.frames(style, front, meteredIso, analog, maxFrames),
                 bright.exposure, bright.iso);
     }
 
@@ -430,6 +464,12 @@ public final class PhotonEngine {
             // Photon's capture code records the burst size here; the noise model divides by it.
             FrameNumberSelector.frameCount = burst.frames.size();
             FrameNumberSelector.throwCount = 0;
+
+            // The lookup table the rendering ends with: VcamPlus's, or none
+            Context context = PhotonCamera.getAppContext();
+            Integer facing = burst.characteristics.get(CameraCharacteristics.LENS_FACING);
+            VcamPlus.selectLook(context, burst.vcamPlus ? VcamPlus.writeLook(context,
+                    facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT) : null);
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
             HashMap<Long, Double> exposures = new HashMap<>();

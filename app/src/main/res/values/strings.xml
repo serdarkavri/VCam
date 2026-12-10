@@ -260,6 +260,9 @@
     <string name="engines">Engines</string>
     <string name="photon_engine">Photon Engine</string>
     <string name="photon_engine_desc">Night and PhotoFoto merge RAW bursts on the GPU. Off hides both modes.</string>
+    <string name="vcam_plus">VcamPlus</string>
+    <string name="vcam_plus_desc">Night and PhotoFoto on Photon Engine with quicker bursts and colours of its own. Used instead of Photon Engine while on.</string>
+    <string name="vcam_plus_self_test">VcamPlus Test</string>
     <string name="engine_restart_title">Restart Vcam?</string>
     <string name="engine_restart_message">Vcam clears its cache and restarts to switch engines.</string>
     <string name="restart">Restart</string>

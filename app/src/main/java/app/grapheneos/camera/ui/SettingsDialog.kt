@@ -650,8 +650,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                 View.GONE
             }
 
+        // VcamPlus always takes the quick way
         photonLowLatencySetting.visibility =
-            if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
+            if (camConfig.isPhotonBurst && !camConfig.vcamPlusEnabled) View.VISIBLE else View.GONE
 
         vcamWhiteBalanceSetting.visibility =
             if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE

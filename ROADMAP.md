@@ -70,5 +70,12 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 8.9 Gece/PhotoFoto "Vcam white balance": RAW kareden kendi beyaz noktamız, Photon'a elle WB isteğiyle verilir (v1.10.0, cihaz testi bekliyor)
 - [~] 8.8 Gece/PhotoFoto vizörde hareketli bulanıklık animasyonu, deklanşörden işleme bitene kadar (v1.9.0, cihaz testi bekliyor)
 
+## Faz 11: VcamPlus (Photon tabanlı, kullanıcı isteği 2026-12-10)
+- [~] 11.1 Motor, anahtar, "VcamPlus Test" (v1.16.0, cihaz testi bekliyor)
+- [~] 11.2 Renk: ön kamera Samsung tonları (LUT), arka kamerada hafif gölge (v1.16.0, cihaz testi bekliyor)
+- [~] 11.3 Hız: kısa burst, erken işleme, hemen vizör (v1.16.0, cihazda süre ölçümü bekliyor). Hedef ~1.5 s; ölçülen Photon işleme tek başına ~2.3 s (birleştirme 1.4, render 0.7), altına inmek için 11.4 gerekir
+- [ ] 11.4 Camera2 oturumu açık kalır (önizleme + RAW halka tamponu, sıfır gecikme), birleştirme kareler gelirken başlar
+- [ ] 11.5 Normal (CAMERA) modda beyaz dengesi aç/kapat: kullanıcıdan anlam netleşecek
+
 ## Faz 9 ve 10: Vcam Engine ve VCam Engine+ (iptal, v1.16.0'da kaldırıldı)
 Cihazdaki fotoğraflarda başarısız bulundu (kullanıcı kararı 2026-12-10). Kod git geçmişinde: v1.15.0 etiketi.

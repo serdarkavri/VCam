@@ -42,8 +42,10 @@ private const val TIMEOUT_MS = 15_000L
  * here the whole burst goes to the sensor at once.
  *
  * CameraX has to be done with the camera before [start]. The work runs on a thread of its own, which
- * is also where [onShot] or [onError] is called, at most once and with the camera already closed.
- * [close] may be called from any thread and returns with the camera closed.
+ * is also where [onShot] or [onError] is called, at most once. [onShot] comes while the camera is
+ * still open, so that processing can start at once, and [onClosed] follows when it is closed; an
+ * error is reported with the camera already closed. [close] may be called from any thread and
+ * returns with the camera closed.
  */
 class NightBurst<F>(
     // Plans the burst and keeps its frames
@@ -69,6 +71,7 @@ class NightBurst<F>(
     private val ownWhiteBalance: Boolean,
     // The frames, one frame's result, and a request carrying Vcam's white balance, if any
     private val onShot: (List<F>, TotalCaptureResult, CaptureRequest?) -> Unit,
+    private val onClosed: () -> Unit,
     private val onError: (Exception) -> Unit,
 ) {
     private var closed = false
@@ -360,8 +363,10 @@ class NightBurst<F>(
 
         // These now belong to the receiver, so close() must not release them
         frames.removeAll(usable)
-        close()
+        // Closing the camera takes about 0.3 s, which the engine need not wait for
         onShot(usable, first, whiteBalance)
+        close()
+        onClosed()
     }
 
     // A request the engine reads its white balance from: AWB off with gains, as manual white
