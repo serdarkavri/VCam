@@ -7,6 +7,20 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 - Geliştirme ortamı: proje skill'leri `.claude/skills/` altında repoya eklendi; `CLAUDE.md` bunları yalnızca gerektiğinde yüklemeyi söylüyor. Uygulama değişmedi.
 - Kod haritası `docs/index.md` eklendi; `CLAUDE.md` mimari bölümü güncellendi (burst yolu, `CamConfig` boyutu).
 - Çalışma kuralı: sohbet başına tek iş; biten iş commit ve push edilir, sonraki işten önce `/clear`.
+- Çalışma kuralı: telefon root'lu (KernelSU); ajan `su -c` ile logcat, dumpsys, am, input çalıştırabilir. Yıkıcı komuttan önce sorar.
+
+## v1.23.0
+
+VIEWFINDER (Vizör) modunda düşük ışıkta doku. Renk ve ton değişmedi.
+
+- Sorun (v1.22.0, ön kamera, loş oda): sakal ve saç lekeli, "suluboya" gibi; CAMERA modunda tek tek kıl görünüyor. 1:1 kesitte çift kenar yok, yani sebep hizalama değil: kameranın vizör akışındaki gürültü azaltma ince dokuyu siliyor.
+- Kareler çekilirken (AE/AWB kilidiyle birlikte) kameranın gürültü azaltması `NOISE_REDUCTION_MODE_MINIMAL` olur. S25 Ultra HAL'i OFF, FAST, HIGH_QUALITY, MINIMAL ve ZSL modlarını sunuyor. Kenar keskinleştirmesi kameranın kendi ayarında kalır. Vizör yalnız çekim anında biraz kumlu görünür.
+- Gürültüyü artık birleştirme siler. Her karenin gürültüsü referansla farkından ölçülür (farkların 25. yüzdeliği). Tam ağırlık ve sıfır ağırlık eşikleri bu gürültüyle büyür: fark sapmasının 1 ve 3 katı, en az 6 ve 18, en çok 64. İyi ışıkta eşikler eskisi gibi 6 ve 18 kalır.
+- Keskinleştirme, birleştirmeden sonra kalan gürültüyü büyütmez. Piksel başına eşik, kalan gürültünün 1.2 katı ya da 3'tür (hangisi büyükse). Az karenin birleştiği yerde (hareket) eşik büyür.
+- Kare sayısı 4'ten 6'ya çıktı.
+- Log satırına (`ViewfinderStacker`) kare başına gürültü eklendi: `dx,dy/birleşme%/gürültü`.
+- Telefonda sentetik test (12 MP, 6 kare, bilinen kaymalar): gürültü tahmini σ 6.0 için 6.02. Düz alanda kalan gürültü σ 6'da 3.79'dan 2.90'a, σ 10'da 9.49'dan 4.84'e indi. σ 2'de sonuç v1.22.0 ile aynı. Doku kontrastı değişmedi. Bitirme yaklaşık 60 ms uzadı.
+- Cihazda henüz doğrulanmadı. HAL'in MINIMAL modunu vizör akışına uyguladığı cihazda görülmeli.
 
 ## v1.22.0
 

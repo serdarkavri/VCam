@@ -48,8 +48,8 @@ android {
         applicationId = "com.vcam.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 135
-        versionName = "1.22.0"
+        versionCode = 136
+        versionName = "1.23.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

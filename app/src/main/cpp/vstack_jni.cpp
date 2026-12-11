@@ -47,8 +47,8 @@ Java_app_grapheneos_camera_capturer_VStackNative_create(
     }
 }
 
-// Writes the frame's shift and merged share in per mille to report[0..2]. Returns false if the
-// frame cannot be read or the stack is full.
+// Writes the frame's shift, merged share in per mille and luma noise in tenths to report[0..3].
+// Returns false if the frame cannot be read or the stack is full.
 JNIEXPORT jboolean JNICALL
 Java_app_grapheneos_camera_capturer_VStackNative_add(
         JNIEnv* env, jclass, jlong handle,
@@ -57,7 +57,7 @@ Java_app_grapheneos_camera_capturer_VStackNative_add(
         jobject v, jint vRowStride, jint vPixelStride,
         jintArray report) {
     auto* stacker = reinterpret_cast<vstack::Stacker*>(handle);
-    if (stacker == nullptr || report == nullptr || env->GetArrayLength(report) < 3) {
+    if (stacker == nullptr || report == nullptr || env->GetArrayLength(report) < 4) {
         return JNI_FALSE;
     }
     const int w = stacker->width(), h = stacker->height();
@@ -75,9 +75,10 @@ Java_app_grapheneos_camera_capturer_VStackNative_add(
              stacker->frames());
         return JNI_FALSE;
     }
-    const jint values[3] = {result.dx, result.dy,
-                            static_cast<jint>(result.merged * 1000.f + 0.5f)};
-    env->SetIntArrayRegion(report, 0, 3, values);
+    const jint values[4] = {result.dx, result.dy,
+                            static_cast<jint>(result.merged * 1000.f + 0.5f),
+                            static_cast<jint>(result.noise * 10.f + 0.5f)};
+    env->SetIntArrayRegion(report, 0, 4, values);
     return JNI_TRUE;
 }
 

@@ -12,6 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Keep tokens low: read only the files a task needs, no unrequested summaries.
 - Every change goes into `CHANGELOG.md`. Update `ROADMAP.md` status and `MEMORY.md` state when a step finishes.
 - One feature or fix per conversation. When it is finished, commit it and push to GitHub, then tell the user to run `/clear` before the next one.
+- The phone is rooted (KernelSU) and the user allows root commands: run them as `su -c '<command>'` (logcat, dumpsys, am, input, screencap, reading app data). Ask first before anything destructive or hard to undo (wiping data, writing system partitions, uninstalling).
 
 ## Project
 

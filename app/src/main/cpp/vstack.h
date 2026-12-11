@@ -4,8 +4,10 @@
 // translation (searched coarse to fine on the luma, the last step at full size on a centre
 // weighted set of patches), and each of its pixels joins the average with a weight that falls
 // as its luma moves away from the reference, so moving things and slightly misplaced fine edges
-// keep the reference's sharpness. The merged luma alone is then sharpened; chroma is only
-// averaged, so colours stay as previewed.
+// keep the reference's sharpness. How far it may move grows with the frame's noise, measured
+// against the reference, so a noisy low light frame still merges. The merged luma alone is then
+// sharpened, leaving alone the noise the merge left; chroma is only averaged, so colours stay
+// as previewed.
 #pragma once
 
 #include <cstddef>
@@ -23,11 +25,13 @@ struct Plane {
 
 struct Params {
     // A luma difference from the reference up to fullWeightDiff merges fully, from
-    // zeroWeightDiff on not at all, and in between with a weight falling in a straight line
+    // zeroWeightDiff on not at all, and in between with a weight falling in a straight line.
+    // These are the least: a noisy frame raises both.
     int fullWeightDiff;
     int zeroWeightDiff;
     // Unsharp mask on the merged luma against a 3x3 Gaussian: differences up to
-    // sharpenThreshold are left alone (flat areas keep their smoothness), the rest is scaled by
+    // sharpenThreshold, or the noise left after merging if that is more, are left alone (flat
+    // areas keep their smoothness), the rest is scaled by
     // sharpenAmount after the threshold is taken off and limited to +-sharpenLimit (no halos)
     float sharpenAmount;
     int sharpenThreshold;
@@ -40,6 +44,9 @@ struct FrameReport {
     int dy;
     // Mean merge weight of the frame's luma samples, 0 to 1
     float merged;
+    // Standard deviation of the frame's luma noise, from its difference to the reference; 0 for
+    // the reference
+    float noise;
 };
 
 class Stacker {
@@ -66,14 +73,18 @@ public:
 
 private:
     void start(const Plane& y, const Plane& u, const Plane& v);
+    void setWeights(int fullWeightDiff, int zeroWeightDiff);
     void sharpenLuma();
 
     int w_, h_, cw_, ch_;
     int hw_, hh_, ew_, eh_;
     int frames_ = 0;
+    Params params_;
+    // Sum and count of the frames' noise (FrameReport::noise), for the sharpening
+    float noiseSum_ = 0.f;
+    int noiseFrames_ = 0;
 
-    uint8_t weightOf_[256];   // merge weight 0..16 by luma difference
-    int8_t sharpenDelta_[511]; // luma change by (value - blurred) + 255
+    uint8_t weightOf_[256];   // the current frame's merge weight 0..16 by luma difference
 
     std::vector<uint8_t> refY_;      // reference luma, later the merged luma
     std::vector<uint8_t> refHalf_;   // reference luma at 1/2
@@ -84,7 +95,7 @@ private:
 
     // Weighted sums (weight 0..16 per frame) and their weights
     std::vector<uint16_t> accY_;     // also the blur's row pass when sharpening
-    std::vector<uint8_t> weightY_;
+    std::vector<uint8_t> weightY_;   // also tells the sharpening how much noise is left
     std::vector<uint16_t> accU_;
     std::vector<uint16_t> accV_;
     std::vector<uint8_t> weightUV_;

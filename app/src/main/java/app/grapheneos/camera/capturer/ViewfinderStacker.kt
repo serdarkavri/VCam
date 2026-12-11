@@ -25,7 +25,9 @@ import java.util.concurrent.atomic.AtomicReference
  * averaged by libvcamstack (app/src/main/cpp), which then sharpens the luma alone and turns and
  * mirrors the pixels, and the result is saved as a JPEG through [ImageSaver.saveRenderedJpeg].
  *
- * Exposure and white balance are locked while the frames are taken.
+ * Exposure and white balance are locked while the frames are taken, and the camera's noise
+ * reduction is turned down (see CamConfig.applyColorSettings): merging removes the noise and
+ * keeps the fine texture the camera's own noise reduction smears in low light.
  */
 class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Analyzer {
 
@@ -46,8 +48,9 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
         var startNs = 0L
         // Time spent in libvcamstack, aligning and merging, then sharpening and turning
         var mergeNs = 0L
-        // Per frame: shift and merged share in per mille, for the shot's log line
-        val report = IntArray(3)
+        // Per frame: shift, merged share in per mille and luma noise in tenths, for the shot's
+        // log line
+        val report = IntArray(4)
         val shifts = StringBuilder()
     }
 
@@ -155,6 +158,7 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
         shot.shifts.append(if (shot.frames == 0) "" else " ")
             .append(report[0]).append(',').append(report[1])
             .append('/').append(report[2] / 10).append('%')
+            .append('/').append(report[3] / 10).append('.').append(report[3] % 10)
         shot.frames++
         return shot.frames >= FRAME_COUNT
     }
@@ -236,17 +240,20 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
         private const val TAG = "ViewfinderStacker"
         private const val SOFTWARE = "Vcam Viewfinder"
 
-        // Frames merged into one photo, at most 15 (libvcamstack's limit). Few frames keep the
-        // time the phone has to be held still short.
-        const val FRAME_COUNT = 4
+        // Frames merged into one photo, at most 15 (libvcamstack's limit). The camera's noise
+        // reduction is down while they are taken, so they carry the denoising; few frames keep
+        // the time the phone has to be held still short.
+        const val FRAME_COUNT = 6
         // A frame's luma sample within FULL_WEIGHT_DIFF of the reference merges fully, one
         // ZERO_WEIGHT_DIFF or more away (motion, a slightly misplaced fine edge) not at all, and
-        // in between with a weight falling in a straight line
+        // in between with a weight falling in a straight line. Both are the least: libvcamstack
+        // raises them with the frame's noise.
         const val FULL_WEIGHT_DIFF = 6
         const val ZERO_WEIGHT_DIFF = 18
         // Unsharp mask on the merged luma only (chroma, and so colour, is left as previewed):
-        // strength, the difference left alone so flat areas stay smooth, and the most a pixel
-        // may change, which keeps edges free of halos
+        // strength, the difference left alone so flat areas stay smooth (more where noise is
+        // left after merging), and the most a pixel may change, which keeps edges free of
+        // halos
         const val SHARPEN_AMOUNT = 0.35f
         const val SHARPEN_THRESHOLD = 3
         const val SHARPEN_LIMIT = 18

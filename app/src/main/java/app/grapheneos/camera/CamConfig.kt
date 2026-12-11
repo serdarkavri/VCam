@@ -767,7 +767,7 @@ class CamConfig(private val mActivity: MainActivity) {
         }
         // Night shots are merged from RAW frames, which the camera does not process. Viewfinder
         // mode keeps the camera's own sharpening: its frames are the photo, and its merge only
-        // adds a light luma sharpening on top.
+        // adds a light luma sharpening on top. Its noise reduction is set below.
         if (isPhotoColorAdjustable && !isPhotonBurst && !isViewfinderMode && naturalProcessing) {
             val info = Camera2CameraInfo.from(camera.cameraInfo)
             val edgeModes =
@@ -778,6 +778,21 @@ class CamConfig(private val mActivity: MainActivity) {
                 )
             }
             val noiseModes = info.getCameraCharacteristic(
+                CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES
+            )
+            if (noiseModes?.contains(CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL) == true) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.NOISE_REDUCTION_MODE,
+                    CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL
+                )
+            }
+        }
+        // Viewfinder mode, while its frames are taken: in low light the camera's noise reduction
+        // smears fine texture (stubble, hair) into flat patches. Turned down to MINIMAL, the
+        // frames keep that texture and ViewfinderStacker's merge removes the noise. The
+        // viewfinder shows the noisier frames only for the moment of the shot.
+        if (isViewfinderMode && captureLock) {
+            val noiseModes = Camera2CameraInfo.from(camera.cameraInfo).getCameraCharacteristic(
                 CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES
             )
             if (noiseModes?.contains(CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL) == true) {
