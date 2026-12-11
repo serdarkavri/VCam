@@ -8,6 +8,21 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 - Kod haritası `docs/index.md` eklendi; `CLAUDE.md` mimari bölümü güncellendi (burst yolu, `CamConfig` boyutu).
 - Çalışma kuralı: sohbet başına tek iş; biten iş commit ve push edilir, sonraki işten önce `/clear`.
 
+## v1.22.0
+
+VIEWFINDER (Vizör) modunda netlik. Renk ve ton değişmedi.
+
+- Çözünürlük: analiz akışı vizör oranındaki en büyük YUV boyutunu alır (`HIGHEST_AVAILABLE_STRATEGY`). Sabit hedef boyut yok, bu yüzden 4:3 sensörlü kamera daha küçük bir boyuta düşmez. Bağlantıda logcat'e kameranın en büyük 3 YUV boyutu ve seçilen boyut yazılır.
+- Hizalama: 1/8 ve 1/2 kademeleri kalır. Son kademe tam çözünürlükte ±2 piksel. Bu kademe merkezde 512x512 ve çevrede 4 adet 256x256 yamaya bakar, telefon hafif döndüğünde konu öncelik alır. Tek sayılı kaymada renk (kroma) yarım örnek kaydırılır, eskiden 1 luma piksel kayık kalıyordu.
+- Birleştirme: sert eşik 22 yerine sürekli ağırlık. Fark 6'ya kadarsa tam ağırlık, 6 ile 18 arasında doğrusal azalır, 18 ve üstünde sıfır. Hafif kaymış saç, sakal, kirpik kenarları artık ortalamaya girmez; referans karenin keskinliği kalır. Kroma, 2x2 luma bloğunun ağırlık ortalamasını alır.
+- Kare sayısı 5'ten 4'e indi: elin sabit kalması gereken süre kısaldı.
+- Keskinleştirme yalnız luma'ya (Y) uygulanır, U ve V'ye dokunulmaz. Yöntem: 3x3 Gauss ile unsharp mask, eşik 3 (düz alanda kumlanma geri gelmez), güç 0.35, en çok ±18 (kenarda hale oluşmaz).
+- "Natural processing" bu modda yok sayılır. Kameranın kendi kenar ve gürültü ayarı kalır.
+- JPEG Q97 bir kez kodlanır. Kayıt sırasında yeniden boyutlandırma veya yeniden sıkıştırma yapılmaz.
+- Her çekimde tek log satırı, etiket `ViewfinderStacker`. İçerik: boyut, kare sayısı, kare başına kayma ve birleşme oranı, `shutterMs`, `captureMs`, `mergeMs`, `jpegMs`.
+- Telefonda sentetik test geçti: bilinen kaymalar tam bulundu, tek sayılı kaymada kroma hatası en çok 1, düz alanda keskinleştirme sıfır. 12 MP'de 4 kare toplam 173 ms sürdü (kare başına 35 ms, bitirme 58 ms).
+- Cihazda henüz doğrulanmadı.
+
 ## v1.21.0
 
 - Yeni VIEWFINDER (Vizör) modu: fotoğraf vizörün kendi karelerinden yapılır, renk ve ton ekranda görünenle aynı kalır. Üretici fotoğraf işlemesi (HDR, aşırı keskinleştirme) devreye girmez. Ön ve arka kamerada çalışır.

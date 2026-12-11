@@ -22,8 +22,8 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Viewfinder mode: the photo is made from the viewfinder's own frames, so it keeps the colour and
  * tone shown on screen. A few consecutive frames of the ImageAnalysis stream are aligned and
- * averaged by libvcamstack (app/src/main/cpp), which also turns and mirrors the pixels, and the
- * result is saved as a JPEG through [ImageSaver.saveRenderedJpeg].
+ * averaged by libvcamstack (app/src/main/cpp), which then sharpens the luma alone and turns and
+ * mirrors the pixels, and the result is saved as a JPEG through [ImageSaver.saveRenderedJpeg].
  *
  * Exposure and white balance are locked while the frames are taken.
  */
@@ -34,6 +34,8 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
         @Volatile
         var armed = false
 
+        val shutterNs = SystemClock.elapsedRealtimeNanos()
+
         // The rest is used on the executor only
         var skip = SKIP_AFTER_LOCK
         var handle = 0L
@@ -42,6 +44,11 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
         var height = 0
         var rotation = 0
         var startNs = 0L
+        // Time spent in libvcamstack, aligning and merging, then sharpening and turning
+        var mergeNs = 0L
+        // Per frame: shift and merged share in per mille, for the shot's log line
+        val report = IntArray(3)
+        val shifts = StringBuilder()
     }
 
     private val camConfig get() = capturer.camConfig
@@ -116,30 +123,38 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
             shot.width = image.width
             shot.height = image.height
             shot.rotation = image.imageInfo.rotationDegrees
-            shot.handle = VStackNative.create(image.width, image.height, GHOST_THRESHOLD)
+            shot.handle = VStackNative.create(
+                image.width, image.height, FULL_WEIGHT_DIFF, ZERO_WEIGHT_DIFF,
+                SHARPEN_AMOUNT, SHARPEN_THRESHOLD, SHARPEN_LIMIT,
+            )
             if (shot.handle == 0L) {
                 throw OutOfMemoryError("No memory to stack ${image.width}x${image.height}")
             }
             shot.startNs = SystemClock.elapsedRealtimeNanos()
-            Log.i(TAG, "stacking ${image.width}x${image.height}, rotation ${shot.rotation}, " +
-                    "mirror ${shot.mirror}")
         } else if (image.width != shot.width || image.height != shot.height) {
             throw IllegalStateException("Frame size changed to ${image.width}x${image.height}")
         }
 
         val (y, u, v) = image.planes
-        val merged = VStackNative.add(
+        val startNs = SystemClock.elapsedRealtimeNanos()
+        val added = VStackNative.add(
             shot.handle,
             y.buffer, y.rowStride, y.pixelStride,
             u.buffer, u.rowStride, u.pixelStride,
             v.buffer, v.rowStride, v.pixelStride,
+            shot.report,
         )
-        if (merged < 0) {
+        shot.mergeNs += SystemClock.elapsedRealtimeNanos() - startNs
+        if (!added) {
             throw IllegalStateException(
                 "Unreadable frame: strides y ${y.rowStride}/${y.pixelStride}, " +
                         "u ${u.rowStride}/${u.pixelStride}, v ${v.rowStride}/${v.pixelStride}"
             )
         }
+        val report = shot.report
+        shot.shifts.append(if (shot.frames == 0) "" else " ")
+            .append(report[0]).append(',').append(report[1])
+            .append('/').append(report[2] / 10).append('%')
         shot.frames++
         return shot.frames >= FRAME_COUNT
     }
@@ -157,25 +172,34 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
         }
 
         try {
-            val startNs = SystemClock.elapsedRealtimeNanos()
             val width = shot.width and 1.inv()
             val height = shot.height and 1.inv()
             val turned = shot.rotation % 180 != 0
             val outWidth = if (turned) height else width
             val outHeight = if (turned) width else height
             val nv21 = ByteArray(outWidth * outHeight * 3 / 2)
+            val finishNs = SystemClock.elapsedRealtimeNanos()
             if (!VStackNative.finishNv21(shot.handle, shot.rotation, shot.mirror, nv21)) {
                 throw IllegalStateException("Merging the frames failed")
             }
+            shot.mergeNs += SystemClock.elapsedRealtimeNanos() - finishNs
             release(shot)
 
+            // Encoded once here; saveRenderedJpeg only adds EXIF, it neither scales nor
+            // re-encodes
+            val jpegNs = SystemClock.elapsedRealtimeNanos()
             val jpeg = ByteArrayOutputStream(outWidth * outHeight / 4)
             val encoded = YuvImage(nv21, ImageFormat.NV21, outWidth, outHeight, null)
                 .compressToJpeg(Rect(0, 0, outWidth, outHeight), JPEG_QUALITY, jpeg)
             if (!encoded) throw IllegalStateException("JPEG encoding failed")
 
-            Log.i(TAG, "${shot.frames} frames in $captureMs ms, ${outWidth}x$outHeight JPEG in " +
-                    "${(SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000} ms")
+            Log.i(TAG, "${shot.width}x${shot.height}, ${shot.frames} frames, " +
+                    "shift/merged ${shot.shifts}, " +
+                    "shutterMs ${(shot.startNs - shot.shutterNs) / 1_000_000}, " +
+                    "captureMs $captureMs, mergeMs ${shot.mergeNs / 1_000_000}, " +
+                    "jpegMs ${(SystemClock.elapsedRealtimeNanos() - jpegNs) / 1_000_000}, " +
+                    "out ${outWidth}x$outHeight q$JPEG_QUALITY, rotation ${shot.rotation}, " +
+                    "mirror ${shot.mirror}")
             shot.saver.saveRenderedJpeg(jpeg.toByteArray())
         } catch (e: Throwable) {
             release(shot)
@@ -212,19 +236,25 @@ class ViewfinderStacker(private val capturer: ImageCapturer) : ImageAnalysis.Ana
         private const val TAG = "ViewfinderStacker"
         private const val SOFTWARE = "Vcam Viewfinder"
 
-        const val FRAME_COUNT = 5
-        // Luma difference from the reference above which a pixel is left out as motion
-        const val GHOST_THRESHOLD = 22
-        // Frames dropped after the lock request, which were exposed before it applied
+        // Frames merged into one photo, at most 15 (libvcamstack's limit). Few frames keep the
+        // time the phone has to be held still short.
+        const val FRAME_COUNT = 4
+        // A frame's luma sample within FULL_WEIGHT_DIFF of the reference merges fully, one
+        // ZERO_WEIGHT_DIFF or more away (motion, a slightly misplaced fine edge) not at all, and
+        // in between with a weight falling in a straight line
+        const val FULL_WEIGHT_DIFF = 6
+        const val ZERO_WEIGHT_DIFF = 18
+        // Unsharp mask on the merged luma only (chroma, and so colour, is left as previewed):
+        // strength, the difference left alone so flat areas stay smooth, and the most a pixel
+        // may change, which keeps edges free of halos
+        const val SHARPEN_AMOUNT = 0.35f
+        const val SHARPEN_THRESHOLD = 3
+        const val SHARPEN_LIMIT = 18
+        // Frames dropped after the lock request, which were exposed before it applied. They
+        // also let the shake of the tap on the shutter settle.
         const val SKIP_AFTER_LOCK = 2
         const val JPEG_QUALITY = 97
         private const val TIMEOUT_MS = 4000L
-
-        // 4:3 and 16:9 frame sizes asked of the analysis stream; it falls back below, then above
-        const val TARGET_WIDTH_4_3 = 4000
-        const val TARGET_HEIGHT_4_3 = 3000
-        const val TARGET_WIDTH_16_9 = 3840
-        const val TARGET_HEIGHT_16_9 = 2160
 
         /** False when libvcamstack is not built for this ABI; the mode is then not offered. */
         val isAvailable: Boolean
@@ -243,7 +273,10 @@ internal object VStackNative {
     }
 
     @JvmStatic
-    external fun create(width: Int, height: Int, threshold: Int): Long
+    external fun create(
+        width: Int, height: Int, fullWeightDiff: Int, zeroWeightDiff: Int,
+        sharpenAmount: Float, sharpenThreshold: Int, sharpenLimit: Int,
+    ): Long
 
     @JvmStatic
     external fun add(
@@ -251,7 +284,8 @@ internal object VStackNative {
         y: ByteBuffer, yRowStride: Int, yPixelStride: Int,
         u: ByteBuffer, uRowStride: Int, uPixelStride: Int,
         v: ByteBuffer, vRowStride: Int, vPixelStride: Int,
-    ): Int
+        report: IntArray,
+    ): Boolean
 
     @JvmStatic
     external fun finishNv21(handle: Long, rotation: Int, mirror: Boolean, out: ByteArray): Boolean

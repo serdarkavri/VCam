@@ -1,16 +1,15 @@
 // JNI entry points of app.grapheneos.camera.capturer.VStackNative. All calls for one handle
-// come from the same thread (ViewfinderStacker's executor).
+// come from the same thread (ViewfinderStacker's executor), which also times them and logs the
+// shot in one line.
 #include <jni.h>
 
 #include <android/log.h>
 
-#include <chrono>
 #include <cstdint>
 
 #include "vstack.h"
 
 #define LOG_TAG "ViewfinderStack"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace {
@@ -29,36 +28,38 @@ bool planeOf(JNIEnv* env, jobject buffer, jint rowStride, jint pixelStride, int 
     return true;
 }
 
-double millisSince(std::chrono::steady_clock::time_point start) {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-        .count();
-}
-
 }  // namespace
 
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_app_grapheneos_camera_capturer_VStackNative_create(JNIEnv*, jclass, jint width,
-                                                        jint height, jint threshold) {
+Java_app_grapheneos_camera_capturer_VStackNative_create(
+        JNIEnv*, jclass, jint width, jint height, jint fullWeightDiff, jint zeroWeightDiff,
+        jfloat sharpenAmount, jint sharpenThreshold, jint sharpenLimit) {
     if (width < 32 || height < 32) return 0;
+    const vstack::Params params{fullWeightDiff, zeroWeightDiff, sharpenAmount, sharpenThreshold,
+                                sharpenLimit};
     try {
-        return reinterpret_cast<jlong>(new vstack::Stacker(width, height, threshold));
+        return reinterpret_cast<jlong>(new vstack::Stacker(width, height, params));
     } catch (...) {
         LOGE("no memory for a %dx%d stack", width, height);
         return 0;
     }
 }
 
-// Returns the merged share of the frame in per mille, or -1 if the frame cannot be read
-JNIEXPORT jint JNICALL
+// Writes the frame's shift and merged share in per mille to report[0..2]. Returns false if the
+// frame cannot be read or the stack is full.
+JNIEXPORT jboolean JNICALL
 Java_app_grapheneos_camera_capturer_VStackNative_add(
         JNIEnv* env, jclass, jlong handle,
         jobject y, jint yRowStride, jint yPixelStride,
         jobject u, jint uRowStride, jint uPixelStride,
-        jobject v, jint vRowStride, jint vPixelStride) {
+        jobject v, jint vRowStride, jint vPixelStride,
+        jintArray report) {
     auto* stacker = reinterpret_cast<vstack::Stacker*>(handle);
-    if (stacker == nullptr) return -1;
+    if (stacker == nullptr || report == nullptr || env->GetArrayLength(report) < 3) {
+        return JNI_FALSE;
+    }
     const int w = stacker->width(), h = stacker->height();
     vstack::Plane py{}, pu{}, pv{};
     if (!planeOf(env, y, yRowStride, yPixelStride, w, h, py) ||
@@ -66,17 +67,18 @@ Java_app_grapheneos_camera_capturer_VStackNative_add(
         !planeOf(env, v, vRowStride, vPixelStride, w / 2, h / 2, pv)) {
         LOGE("unreadable planes: y %d/%d, u %d/%d, v %d/%d", yRowStride, yPixelStride,
              uRowStride, uPixelStride, vRowStride, vPixelStride);
-        return -1;
+        return JNI_FALSE;
     }
-    const auto start = std::chrono::steady_clock::now();
-    vstack::FrameReport report{};
-    if (!stacker->add(py, pu, pv, report)) {
-        LOGE("frame refused: luma pixel stride %d", yPixelStride);
-        return -1;
+    vstack::FrameReport result{};
+    if (!stacker->add(py, pu, pv, result)) {
+        LOGE("frame refused: luma pixel stride %d, %d frames in", yPixelStride,
+             stacker->frames());
+        return JNI_FALSE;
     }
-    LOGI("frame %d: shift %d,%d, merged %.1f%%, %.1f ms", stacker->frames() - 1, report.dx,
-         report.dy, report.merged * 100.f, millisSince(start));
-    return static_cast<jint>(report.merged * 1000.f + 0.5f);
+    const jint values[3] = {result.dx, result.dy,
+                            static_cast<jint>(result.merged * 1000.f + 0.5f)};
+    env->SetIntArrayRegion(report, 0, 3, values);
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -88,12 +90,10 @@ Java_app_grapheneos_camera_capturer_VStackNative_finishNv21(JNIEnv* env, jclass,
     const int64_t needed = int64_t(stacker->width()) * stacker->height() * 3 / 2;
     if (env->GetArrayLength(out) < needed) return JNI_FALSE;
 
-    const auto start = std::chrono::steady_clock::now();
     auto* bytes = static_cast<uint8_t*>(env->GetPrimitiveArrayCritical(out, nullptr));
     if (bytes == nullptr) return JNI_FALSE;
     const bool ok = stacker->finishNv21(bytes, rotation, mirror == JNI_TRUE);
     env->ReleasePrimitiveArrayCritical(out, bytes, 0);
-    LOGI("NV21 rotation %d, mirror %d: %.1f ms", rotation, mirror == JNI_TRUE, millisSince(start));
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 

@@ -1,6 +1,7 @@
 #include "vstack.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -8,9 +9,21 @@ namespace vstack {
 
 namespace {
 
+// Weight of a frame's sample that merges fully; the reference always has it
+constexpr int kFullWeight = 16;
+
+// Patches of the full size alignment step: one in the centre and four around it
+constexpr int kCentrePatch = 512;
+constexpr int kSidePatch = 256;
+
 struct Shift {
     int dx;
     int dy;
+};
+
+// Part of the reference compared, in its own coordinates, end exclusive
+struct Rect {
+    int x0, y0, x1, y1;
 };
 
 // Averages 2x2 blocks. dst is (w / 2) x (h / 2), packed.
@@ -47,33 +60,43 @@ void boxDown(const uint8_t* src, int stride, int w, int h, int factor, uint8_t* 
     }
 }
 
-// Best translation of img against ref within radius of center, by the sum of absolute
-// differences. Every candidate is compared over the same reference area, so sums compare
-// directly. rowStep thins the rows for speed.
-Shift search(const uint8_t* ref, int refStride, const uint8_t* img, int imgStride,
-             int w, int h, Shift center, int radius, int rowStep) {
+// The part of a w x h image that every move of up to |center| + radius keeps inside
+bool safeArea(int w, int h, Shift center, int radius, Rect& out) {
     const int mx = std::abs(center.dx) + radius;
     const int my = std::abs(center.dy) + radius;
-    if (2 * mx >= w || 2 * my >= h) return center;
-    const int n = w - 2 * mx;
+    if (2 * mx >= w || 2 * my >= h) return false;
+    out = {mx, my, w - mx, h - my};
+    return true;
+}
 
+// Best translation of img against ref within radius of center, by the sum of absolute
+// differences over rects, which must lie in the safe area. Every candidate is compared over the
+// same reference area, so sums compare directly. rowStep thins the rows for speed.
+Shift search(const uint8_t* ref, int refStride, const uint8_t* img, int imgStride,
+             const Rect* rects, int rectCount, Shift center, int radius, int rowStep) {
     Shift best = center;
     uint64_t bestSum = UINT64_MAX;
     for (int dy = center.dy - radius; dy <= center.dy + radius; ++dy) {
         for (int dx = center.dx - radius; dx <= center.dx + radius; ++dx) {
             uint64_t sum = 0;
-            for (int y = my; y < h - my; y += rowStep) {
-                const uint8_t* a = ref + static_cast<ptrdiff_t>(y) * refStride + mx;
-                const uint8_t* b = img + static_cast<ptrdiff_t>(y + dy) * imgStride + mx + dx;
-                uint32_t rowSum = 0;
-                for (int i = 0; i < n; ++i) {
-                    rowSum += static_cast<uint32_t>(std::abs(int(a[i]) - int(b[i])));
+            for (int r = 0; r < rectCount; ++r) {
+                const Rect& area = rects[r];
+                const int n = area.x1 - area.x0;
+                for (int y = area.y0; y < area.y1; y += rowStep) {
+                    const uint8_t* a = ref + static_cast<ptrdiff_t>(y) * refStride + area.x0;
+                    const uint8_t* b =
+                        img + static_cast<ptrdiff_t>(y + dy) * imgStride + area.x0 + dx;
+                    uint32_t rowSum = 0;
+                    for (int i = 0; i < n; ++i) {
+                        rowSum += static_cast<uint32_t>(std::abs(int(a[i]) - int(b[i])));
+                    }
+                    sum += rowSum;
                 }
-                sum += rowSum;
             }
-            // Ties keep the smaller move
+            // Ties keep the move closest to the coarser step's estimate
             const bool closer = sum == bestSum &&
-                std::abs(dx) + std::abs(dy) < std::abs(best.dx) + std::abs(best.dy);
+                std::abs(dx - center.dx) + std::abs(dy - center.dy) <
+                    std::abs(best.dx - center.dx) + std::abs(best.dy - center.dy);
             if (sum < bestSum || closer) {
                 bestSum = sum;
                 best = {dx, dy};
@@ -81,6 +104,41 @@ Shift search(const uint8_t* ref, int refStride, const uint8_t* img, int imgStrid
         }
     }
     return best;
+}
+
+Shift searchWhole(const uint8_t* ref, int refStride, const uint8_t* img, int imgStride, int w,
+                  int h, Shift center, int radius, int rowStep) {
+    Rect area{};
+    if (!safeArea(w, h, center, radius, area)) return center;
+    return search(ref, refStride, img, imgStride, &area, 1, center, radius, rowStep);
+}
+
+// The full size step compares a centre patch, where the subject usually is, and four smaller
+// ones around it, every row. When the phone turned a little between frames no single shift
+// fits everywhere, and this one favours the subject.
+Shift searchPatches(const uint8_t* ref, int refStride, const uint8_t* img, int imgStride, int w,
+                    int h, Shift center, int radius) {
+    Rect area{};
+    if (!safeArea(w, h, center, radius, area)) return center;
+    struct Patch {
+        int cx, cy, size;
+    };
+    const Patch patches[] = {
+        {w / 2, h / 2, kCentrePatch},
+        {w / 4, h / 4, kSidePatch},
+        {3 * w / 4, h / 4, kSidePatch},
+        {w / 4, 3 * h / 4, kSidePatch},
+        {3 * w / 4, 3 * h / 4, kSidePatch},
+    };
+    Rect rects[5];
+    int count = 0;
+    for (const Patch& p : patches) {
+        const Rect r{std::max(area.x0, p.cx - p.size / 2), std::max(area.y0, p.cy - p.size / 2),
+                     std::min(area.x1, p.cx + p.size / 2), std::min(area.y1, p.cy + p.size / 2)};
+        if (r.x1 > r.x0 && r.y1 > r.y0) rects[count++] = r;
+    }
+    if (count == 0) return center;
+    return search(ref, refStride, img, imgStride, rects, count, center, radius, 1);
 }
 
 // Copies src (sw x sh, packed) into dst turned clockwise by rotation, then mirrored left to
@@ -134,42 +192,70 @@ void transformPlane(const uint8_t* src, int sw, int sh, int rotation, bool mirro
     }
 }
 
-// Adds one chroma row of the frame where its luma block was close enough. PS is the pixel
-// stride when it is known at compile time (1 planar, 2 semi-planar), 0 to read it at run time;
-// a known stride lets the compiler vectorise the strided loads.
+// Adds one chroma row of the frame with the mean weight of its 2x2 luma block. u0/v0 point at
+// the frame's sample that lands on the row's first chroma sample, u1/v1 at the same in the next
+// row; with an odd luma shift the chroma falls half a sample between them, and the samples
+// are averaged there (ox is the column step, 0 or 1; u1 == u0 for an even row shift). PS is the
+// pixel stride when it is known at compile time (1 planar, 2 semi-planar), 0 to read it at run
+// time; a known stride lets the compiler vectorise the strided loads.
 template <int PS>
-void mergeChromaRow(const uint8_t* su, const uint8_t* sv, int ups, int vps,
-                    const uint8_t* d0, const uint8_t* d1, int t4, int from, int to, int shift,
-                    uint16_t* accU, uint16_t* accV, uint8_t* count) {
+void mergeChromaRow(const uint8_t* u0, const uint8_t* u1, const uint8_t* v0, const uint8_t* v1,
+                    int ups, int vps, int ox, const uint8_t* w0, const uint8_t* w1, int from,
+                    int to, uint16_t* accU, uint16_t* accV, uint8_t* weight) {
     const ptrdiff_t up = PS ? PS : ups;
     const ptrdiff_t vp = PS ? PS : vps;
+    const ptrdiff_t uo = ox * up, vo = ox * vp;
     for (int x = from; x < to; ++x) {
-        const int block = d0[2 * x] + d0[2 * x + 1] + d1[2 * x] + d1[2 * x + 1];
-        const int keep = block <= t4 ? 1 : 0;
-        const ptrdiff_t sx = x + shift;
-        accU[x] = static_cast<uint16_t>(accU[x] + (keep ? su[sx * up] : 0));
-        accV[x] = static_cast<uint16_t>(accV[x] + (keep ? sv[sx * vp] : 0));
-        count[x] = static_cast<uint8_t>(count[x] + keep);
+        const int w = (w0[2 * x] + w0[2 * x + 1] + w1[2 * x] + w1[2 * x + 1] + 2) >> 2;
+        const ptrdiff_t su = x * up, sv = x * vp;
+        const int uv = (u0[su] + u0[su + uo] + u1[su] + u1[su + uo] + 2) >> 2;
+        const int vv = (v0[sv] + v0[sv + vo] + v1[sv] + v1[sv + vo] + 2) >> 2;
+        accU[x] = static_cast<uint16_t>(accU[x] + w * uv);
+        accV[x] = static_cast<uint16_t>(accV[x] + w * vv);
+        weight[x] = static_cast<uint8_t>(weight[x] + w);
     }
 }
 
-// acc / count rounded, through a reciprocal table
-void normalize(const uint16_t* acc, const uint8_t* count, size_t n, uint8_t* out) {
+// acc / weight rounded, through a reciprocal table. weight is never 0: the reference is in.
+void normalize(const uint16_t* acc, const uint8_t* weight, size_t n, uint8_t* out) {
     uint32_t recip[256];
     recip[0] = 0;
-    for (int c = 1; c < 256; ++c) recip[c] = (65536u + c / 2) / c;
+    for (uint32_t w = 1; w < 256; ++w) recip[w] = ((1u << 24) + w / 2) / w;
     for (size_t i = 0; i < n; ++i) {
-        const uint32_t v = (acc[i] * recip[count[i]] + 32768u) >> 16;
+        const uint64_t v = (uint64_t(acc[i]) * recip[weight[i]] + (1u << 23)) >> 24;
         out[i] = static_cast<uint8_t>(v > 255 ? 255 : v);
     }
 }
 
 }  // namespace
 
-Stacker::Stacker(int width, int height, int threshold)
+Stacker::Stacker(int width, int height, const Params& params)
     : w_(width & ~1), h_(height & ~1), cw_(w_ / 2), ch_(h_ / 2),
-      hw_(w_ / 2), hh_(h_ / 2), ew_(hw_ / 4), eh_(hh_ / 4),
-      threshold_(threshold) {
+      hw_(w_ / 2), hh_(h_ / 2), ew_(hw_ / 4), eh_(hh_ / 4) {
+    const int full = std::clamp(params.fullWeightDiff, 0, 255);
+    const int zero = std::clamp(params.zeroWeightDiff, full + 1, 256);
+    for (int d = 0; d < 256; ++d) {
+        int w;
+        if (d <= full) {
+            w = kFullWeight;
+        } else if (d >= zero) {
+            w = 0;
+        } else {
+            w = ((zero - d) * kFullWeight) / (zero - full);
+        }
+        weightOf_[d] = static_cast<uint8_t>(w);
+    }
+
+    const float amount = std::max(0.f, params.sharpenAmount);
+    const int threshold = std::clamp(params.sharpenThreshold, 0, 255);
+    const int limit = std::clamp(params.sharpenLimit, 0, 127);
+    for (int d = -255; d <= 255; ++d) {
+        const int magnitude = std::abs(d);
+        const int over = magnitude <= threshold ? 0 : magnitude - threshold;
+        const int change = std::min(limit, static_cast<int>(std::lround(amount * over)));
+        sharpenDelta_[d + 255] = static_cast<int8_t>(d < 0 ? -change : change);
+    }
+
     const size_t n = static_cast<size_t>(w_) * h_;
     const size_t cn = static_cast<size_t>(cw_) * ch_;
     refY_.resize(n);
@@ -177,12 +263,12 @@ Stacker::Stacker(int width, int height, int threshold)
     refEighth_.resize(static_cast<size_t>(ew_) * eh_);
     half_.resize(refHalf_.size());
     eighth_.resize(refEighth_.size());
-    diff_.resize(n);
+    weight_.resize(n);
     accY_.resize(n);
-    countY_.resize(n);
+    weightY_.resize(n);
     accU_.resize(cn);
     accV_.resize(cn);
-    countUV_.resize(cn);
+    weightUV_.resize(cn);
 }
 
 void Stacker::outputSize(int width, int height, int rotation, int& outWidth, int& outHeight) {
@@ -197,26 +283,28 @@ void Stacker::start(const Plane& y, const Plane& u, const Plane& v) {
         const uint8_t* src = y.data + static_cast<ptrdiff_t>(row) * y.rowStride;
         const size_t o = static_cast<size_t>(row) * w_;
         std::memcpy(&refY_[o], src, w_);
-        for (int x = 0; x < w_; ++x) accY_[o + x] = src[x];
+        for (int x = 0; x < w_; ++x) accY_[o + x] = static_cast<uint16_t>(kFullWeight * src[x]);
     }
-    std::fill(countY_.begin(), countY_.end(), 1);
+    std::fill(weightY_.begin(), weightY_.end(), kFullWeight);
     for (int row = 0; row < ch_; ++row) {
         const uint8_t* su = u.data + static_cast<ptrdiff_t>(row) * u.rowStride;
         const uint8_t* sv = v.data + static_cast<ptrdiff_t>(row) * v.rowStride;
         const size_t o = static_cast<size_t>(row) * cw_;
         for (int x = 0; x < cw_; ++x) {
-            accU_[o + x] = su[static_cast<ptrdiff_t>(x) * u.pixelStride];
-            accV_[o + x] = sv[static_cast<ptrdiff_t>(x) * v.pixelStride];
+            accU_[o + x] = static_cast<uint16_t>(
+                kFullWeight * su[static_cast<ptrdiff_t>(x) * u.pixelStride]);
+            accV_[o + x] = static_cast<uint16_t>(
+                kFullWeight * sv[static_cast<ptrdiff_t>(x) * v.pixelStride]);
         }
     }
-    std::fill(countUV_.begin(), countUV_.end(), 1);
+    std::fill(weightUV_.begin(), weightUV_.end(), kFullWeight);
     halve(refY_.data(), w_, w_, h_, refHalf_.data());
     boxDown(refHalf_.data(), hw_, hw_, hh_, 4, refEighth_.data());
 }
 
 bool Stacker::add(const Plane& y, const Plane& u, const Plane& v, FrameReport& report) {
     if (y.pixelStride != 1 || u.pixelStride < 1 || v.pixelStride < 1) return false;
-    if (frames_ >= 255) return false;
+    if (frames_ >= kMaxFrames) return false;
 
     if (frames_ == 0) {
         start(y, u, v);
@@ -225,70 +313,104 @@ bool Stacker::add(const Plane& y, const Plane& u, const Plane& v, FrameReport& r
         return true;
     }
 
-    // Coarse to fine: +-4 at 1/8 covers +-32 pixels, then +-3 at 1/2 and +-1 at full size.
-    // The 1/8 step alone would leave up to 4 pixels of error, which blurs the merge.
+    // Coarse to fine: +-4 at 1/8 covers +-32 pixels, +-3 at 1/2 narrows it to a pixel or two,
+    // and +-2 at full size on the patches settles the exact pixel
     halve(y.data, y.rowStride, w_, h_, half_.data());
     boxDown(half_.data(), hw_, hw_, hh_, 4, eighth_.data());
-    Shift s = search(refEighth_.data(), ew_, eighth_.data(), ew_, ew_, eh_, {0, 0}, 4, 1);
-    s = search(refHalf_.data(), hw_, half_.data(), hw_, hw_, hh_, {s.dx * 4, s.dy * 4}, 3, 4);
-    s = search(refY_.data(), w_, y.data, y.rowStride, w_, h_, {s.dx * 2, s.dy * 2}, 1, 4);
+    Shift s = searchWhole(refEighth_.data(), ew_, eighth_.data(), ew_, ew_, eh_, {0, 0}, 4, 1);
+    s = searchWhole(refHalf_.data(), hw_, half_.data(), hw_, hw_, hh_, {s.dx * 4, s.dy * 4}, 3,
+                    4);
+    s = searchPatches(refY_.data(), w_, y.data, y.rowStride, w_, h_, {s.dx * 2, s.dy * 2}, 2);
     const int dx = s.dx, dy = s.dy;
 
-    // Luma: the frame's pixels that stay near the reference join the average
-    std::fill(diff_.begin(), diff_.end(), 255);
+    // Luma: each sample joins with a weight that falls as it moves away from the reference
+    std::fill(weight_.begin(), weight_.end(), 0);
     const int x0 = std::max(0, -dx), x1 = std::min(w_, w_ - dx);
     const int y0 = std::max(0, -dy), y1 = std::min(h_, h_ - dy);
-    const int t = threshold_;
     uint64_t merged = 0;
     for (int row = y0; row < y1; ++row) {
         const uint8_t* src = y.data + static_cast<ptrdiff_t>(row + dy) * y.rowStride + (x0 + dx);
         const size_t o = static_cast<size_t>(row) * w_ + x0;
         const uint8_t* ref = &refY_[o];
         uint16_t* acc = &accY_[o];
-        uint8_t* count = &countY_[o];
-        uint8_t* diff = &diff_[o];
+        uint8_t* sum = &weightY_[o];
+        uint8_t* weight = &weight_[o];
         const int n = x1 - x0;
         uint32_t rowMerged = 0;
         for (int i = 0; i < n; ++i) {
             const int value = src[i];
-            const int d = std::abs(value - int(ref[i]));
-            const int keep = d <= t ? 1 : 0;
-            acc[i] = static_cast<uint16_t>(acc[i] + (keep ? value : 0));
-            count[i] = static_cast<uint8_t>(count[i] + keep);
-            diff[i] = static_cast<uint8_t>(d);
-            rowMerged += keep;
+            const int w = weightOf_[std::abs(value - int(ref[i]))];
+            acc[i] = static_cast<uint16_t>(acc[i] + w * value);
+            sum[i] = static_cast<uint8_t>(sum[i] + w);
+            weight[i] = static_cast<uint8_t>(w);
+            rowMerged += w;
         }
         merged += rowMerged;
     }
 
-    // Chroma follows its 2x2 luma block: in when the block's mean difference is in. With an
-    // odd luma shift the chroma lands half a chroma sample off, too little to see.
-    const int cdx = dx >> 1, cdy = dy >> 1;
-    const int cx0 = std::max(0, -cdx), cx1 = std::min(cw_, cw_ - cdx);
-    const int cy0 = std::max(0, -cdy), cy1 = std::min(ch_, ch_ - cdy);
-    const int t4 = 4 * t;
+    // Chroma: the frame's chroma moves by half the luma shift, with the mean weight of its 2x2
+    // luma block. An odd shift puts it half a sample between two, which are averaged.
+    const int cdx = dx >> 1, cdy = dy >> 1;  // floor, also for negative shifts
+    const int ox = dx & 1, oy = dy & 1;
+    const int cx0 = std::max(0, -cdx), cx1 = std::min(cw_, cw_ - cdx - ox);
+    const int cy0 = std::max(0, -cdy), cy1 = std::min(ch_, ch_ - cdy - oy);
     for (int row = cy0; row < cy1; ++row) {
-        const uint8_t* su = u.data + static_cast<ptrdiff_t>(row + cdy) * u.rowStride;
-        const uint8_t* sv = v.data + static_cast<ptrdiff_t>(row + cdy) * v.rowStride;
-        const uint8_t* d0 = &diff_[static_cast<size_t>(2 * row) * w_];
-        const uint8_t* d1 = d0 + w_;
+        const ptrdiff_t ur = static_cast<ptrdiff_t>(row + cdy) * u.rowStride;
+        const ptrdiff_t vr = static_cast<ptrdiff_t>(row + cdy) * v.rowStride;
+        const uint8_t* u0 = u.data + ur + static_cast<ptrdiff_t>(cdx) * u.pixelStride;
+        const uint8_t* v0 = v.data + vr + static_cast<ptrdiff_t>(cdx) * v.pixelStride;
+        const uint8_t* u1 = u0 + (oy ? u.rowStride : 0);
+        const uint8_t* v1 = v0 + (oy ? v.rowStride : 0);
+        const uint8_t* w0 = &weight_[static_cast<size_t>(2 * row) * w_];
+        const uint8_t* w1 = w0 + w_;
         const size_t o = static_cast<size_t>(row) * cw_;
         uint16_t* au = &accU_[o];
         uint16_t* av = &accV_[o];
-        uint8_t* count = &countUV_[o];
+        uint8_t* sum = &weightUV_[o];
         if (u.pixelStride == 2 && v.pixelStride == 2) {
-            mergeChromaRow<2>(su, sv, 2, 2, d0, d1, t4, cx0, cx1, cdx, au, av, count);
+            mergeChromaRow<2>(u0, u1, v0, v1, 2, 2, ox, w0, w1, cx0, cx1, au, av, sum);
         } else if (u.pixelStride == 1 && v.pixelStride == 1) {
-            mergeChromaRow<1>(su, sv, 1, 1, d0, d1, t4, cx0, cx1, cdx, au, av, count);
+            mergeChromaRow<1>(u0, u1, v0, v1, 1, 1, ox, w0, w1, cx0, cx1, au, av, sum);
         } else {
-            mergeChromaRow<0>(su, sv, u.pixelStride, v.pixelStride, d0, d1, t4, cx0, cx1, cdx,
-                              au, av, count);
+            mergeChromaRow<0>(u0, u1, v0, v1, u.pixelStride, v.pixelStride, ox, w0, w1, cx0, cx1,
+                              au, av, sum);
         }
     }
 
     ++frames_;
-    report = {dx, dy, static_cast<float>(merged) / (static_cast<float>(w_) * h_)};
+    report = {dx, dy,
+              static_cast<float>(merged) /
+                  (static_cast<float>(kFullWeight) * static_cast<float>(w_) * h_)};
     return true;
+}
+
+// Unsharp mask of the merged luma in refY_ against a 3x3 Gaussian ([1 2 1] each way, / 16),
+// edges repeated. The row pass goes to accY_, which the merge no longer needs, so the column
+// pass can change refY_ in place.
+void Stacker::sharpenLuma() {
+    uint8_t* luma = refY_.data();
+    uint16_t* rows = accY_.data();
+    if (w_ < 2 || h_ < 2) return;
+    for (int row = 0; row < h_; ++row) {
+        const uint8_t* s = luma + static_cast<ptrdiff_t>(row) * w_;
+        uint16_t* d = rows + static_cast<ptrdiff_t>(row) * w_;
+        d[0] = static_cast<uint16_t>(3 * s[0] + s[1]);
+        for (int x = 1; x < w_ - 1; ++x) {
+            d[x] = static_cast<uint16_t>(s[x - 1] + 2 * s[x] + s[x + 1]);
+        }
+        d[w_ - 1] = static_cast<uint16_t>(s[w_ - 2] + 3 * s[w_ - 1]);
+    }
+    for (int row = 0; row < h_; ++row) {
+        const uint16_t* up = rows + static_cast<ptrdiff_t>(std::max(row - 1, 0)) * w_;
+        const uint16_t* mid = rows + static_cast<ptrdiff_t>(row) * w_;
+        const uint16_t* down = rows + static_cast<ptrdiff_t>(std::min(row + 1, h_ - 1)) * w_;
+        uint8_t* s = luma + static_cast<ptrdiff_t>(row) * w_;
+        for (int x = 0; x < w_; ++x) {
+            const int blur = (up[x] + 2 * mid[x] + down[x] + 8) >> 4;
+            const int value = s[x] + sharpenDelta_[s[x] - blur + 255];
+            s[x] = static_cast<uint8_t>(std::clamp(value, 0, 255));
+        }
+    }
 }
 
 bool Stacker::finishNv21(uint8_t* out, int rotation, bool mirror) {
@@ -299,15 +421,17 @@ bool Stacker::finishNv21(uint8_t* out, int rotation, bool mirror) {
     outputSize(w_, h_, rotation, ow, oh);
 
     // The reference is no longer needed: it takes the merged luma
-    normalize(accY_.data(), countY_.data(), refY_.size(), refY_.data());
+    normalize(accY_.data(), weightY_.data(), refY_.size(), refY_.data());
+    sharpenLuma();
     transformPlane(refY_.data(), w_, h_, rotation, mirror, out, 1, ow);
 
+    // Chroma is only averaged: colours stay as previewed
     const size_t cn = static_cast<size_t>(cw_) * ch_;
     std::vector<uint8_t> chroma(cn);
     uint8_t* vu = out + static_cast<size_t>(ow) * oh;
-    normalize(accV_.data(), countUV_.data(), cn, chroma.data());
+    normalize(accV_.data(), weightUV_.data(), cn, chroma.data());
     transformPlane(chroma.data(), cw_, ch_, rotation, mirror, vu, 2, ow);
-    normalize(accU_.data(), countUV_.data(), cn, chroma.data());
+    normalize(accU_.data(), weightUV_.data(), cn, chroma.data());
     transformPlane(chroma.data(), cw_, ch_, rotation, mirror, vu + 1, 2, ow);
 
     frames_ = 0;

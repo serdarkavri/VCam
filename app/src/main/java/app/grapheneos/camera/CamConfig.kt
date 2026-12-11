@@ -3,6 +3,7 @@ package app.grapheneos.camera
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
@@ -764,8 +765,10 @@ class CamConfig(private val mActivity: MainActivity) {
         if (isPhotoColorAdjustable && !isPhotonBurst && whiteBalanceLock) {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
         }
-        // Night shots are merged from RAW frames, which the camera does not process
-        if (isPhotoColorAdjustable && !isPhotonBurst && naturalProcessing) {
+        // Night shots are merged from RAW frames, which the camera does not process. Viewfinder
+        // mode keeps the camera's own sharpening: its frames are the photo, and its merge only
+        // adds a light luma sharpening on top.
+        if (isPhotoColorAdjustable && !isPhotonBurst && !isViewfinderMode && naturalProcessing) {
             val info = Camera2CameraInfo.from(camera.cameraInfo)
             val edgeModes =
                 info.getCameraCharacteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
@@ -2265,23 +2268,16 @@ class CamConfig(private val mActivity: MainActivity) {
             // large analysis stream, whose frames become the photo
             imageCapture = null
             val stacker = mActivity.imageCapturer.viewfinderStacker
-            val target = if (aspectRatio == AspectRatio.RATIO_16_9) {
-                Size(ViewfinderStacker.TARGET_WIDTH_16_9, ViewfinderStacker.TARGET_HEIGHT_16_9)
-            } else {
-                Size(ViewfinderStacker.TARGET_WIDTH_4_3, ViewfinderStacker.TARGET_HEIGHT_4_3)
-            }
+            // The largest frames of the previewed aspect ratio, so the photo frames what the
+            // viewfinder shows at the most detail the stream has. A fixed target size could
+            // fall back to a smaller one on a camera that has no size close to it.
             val analysis = ImageAnalysis.Builder()
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
                         .setAspectRatioStrategy(aspectRatioStrategy)
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                target,
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
-                            )
-                        )
+                        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                         .build()
                 )
                 .setTargetRotation(photoRotation)
@@ -2583,9 +2579,16 @@ class CamConfig(private val mActivity: MainActivity) {
             captureLock = false
             applyColorSettings()
             if (isViewfinderMode) {
+                // What the camera offers against what CameraX chose for the analysis stream
+                val largestYuv = camera?.let { Camera2CameraInfo.from(it.cameraInfo) }
+                    ?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    ?.getOutputSizes(ImageFormat.YUV_420_888)
+                    ?.sortedByDescending { it.width.toLong() * it.height }
+                    ?.take(3)
                 Log.i(
                     TAG, "Viewfinder mode: analysis ${iAnalyzer?.resolutionInfo?.resolution}, " +
-                            "preview ${preview?.resolutionInfo?.resolution}"
+                            "preview ${preview?.resolutionInfo?.resolution}, " +
+                            "largest YUV ${largestYuv?.joinToString()}"
                 )
             }
         } catch (exception: RuntimeException) {
