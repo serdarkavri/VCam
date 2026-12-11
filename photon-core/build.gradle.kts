@@ -83,6 +83,38 @@ abstract class PatchPhotonSources : DefaultTask() {
         switchOnIdPosition(target.resolve("com/particlesdevs/photoncamera/ui/camera/CameraUIController.java"))
         addLibraryStart(target.resolve("com/particlesdevs/photoncamera/app/PhotonCamera.java"))
         keepCaptureColors(target.resolve("com/particlesdevs/photoncamera/api/Camera2ApiAutoFix.java"))
+        exposeRenderedPixels(target.resolve("com/particlesdevs/photoncamera/processing/encoder/NativeFrame.java"))
+        hookBeforeEncode(target.resolve("com/particlesdevs/photoncamera/processing/processor/HdrxProcessor.java"))
+    }
+
+    // VcamPlus recolours the rendered photo in place before it is encoded (PhotonEngine.beforeEncode)
+    private fun exposeRenderedPixels(file: File) {
+        val text = file.readText()
+        val marker = "    @Override public synchronized void close() {"
+        check(text.split(marker).size == 2 && "private static native ByteBuffer pixels(" in text) {
+            "NativeFrame changed upstream; update PatchPhotonSources"
+        }
+        file.writeText(
+            text.replace(
+                marker,
+                "    /** The rendered RGBA_8888 pixels, row by row, without padding. */\n" +
+                        "    public synchronized ByteBuffer basePixels() {\n" +
+                        "        requireOpen();\n" +
+                        "        return pixels(handle, false);\n" +
+                        "    }\n\n" + marker,
+            )
+        )
+    }
+
+    private fun hookBeforeEncode(file: File) {
+        val text = file.readText()
+        val marker = "        StillEncoder.Result still = StillEncoder.encodeStill("
+        check(text.split(marker).size == 2) {
+            "HdrxProcessor changed upstream; update PatchPhotonSources"
+        }
+        file.writeText(
+            text.replace(marker, "        com.vcam.photon.PhotonEngine.beforeEncode(rendered);\n$marker")
+        )
     }
 
     // ApplyRes overwrites the result's colour values with the ones Photon's own preview last

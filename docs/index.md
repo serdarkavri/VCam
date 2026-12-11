@@ -134,6 +134,7 @@ Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `VcamPlus`, `Vie
 `photon-core/src/main/java/com/vcam/photon/`
 - `PhotonEngine.java`: the only entry from Vcam into Photon.
 - `VcamPlus.java`: quicker burst and own colour look on top of Photon.
+- `ViewfinderColour.java`: pulls a VcamPlus photo's white balance and saturation toward the viewfinder frame, before JPEG encoding (`PhotonEngine.beforeEncode`, hooked into `HdrxProcessor` by `PatchPhotonSources`).
 
 ## Photon submodule
 

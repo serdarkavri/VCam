@@ -1,5 +1,6 @@
 package app.grapheneos.camera.capturer
 
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -99,6 +100,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
     ) {
         // A low latency shot falls back to waiting for CameraX once
         var retried = false
+        // The viewfinder at the shutter press, whose colour a VcamPlus photo takes on
+        var viewfinder: Bitmap? = null
         // Its frames went to the engine
         var delivered = false
     }
@@ -211,6 +214,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
+        if (shot.vcamPlus) shot.viewfinder = activity.lastFrame
         activity.startBurstAnimation()
         capturer.camConfig.releaseCamera()
         if (shot.lowLatency) {
@@ -418,7 +422,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                     shot.physicalId ?: shot.cameraId, shot.characteristics, result,
                     shot.rotationDegrees,
                     if (shot.style == BurstStyle.NIGHT) PhotonEngine.Style.NIGHT else PhotonEngine.Style.PHOTO,
-                    frames, whiteBalance, shot.vcamPlus,
+                    frames, whiteBalance, shot.vcamPlus, shot.viewfinder,
                 ),
                 File(cacheDir, "night_${System.currentTimeMillis()}"),
             )

@@ -9,6 +9,18 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 - Çalışma kuralı: sohbet başına tek iş; biten iş commit ve push edilir, sonraki işten önce `/clear`.
 - Çalışma kuralı: telefon root'lu (KernelSU); ajan `su -c` ile logcat, dumpsys, am, input çalıştırabilir. Yıkıcı komuttan önce sorar.
 
+## v1.24.0
+
+VcamPlus (Gece ve PhotoFoto, ön ve arka kamera): fotoğrafın rengi vizördeki renge çekilir.
+
+- Sorun: VcamPlus fotoğrafları vizöre göre sarımtırak yeşil görünüyordu. Son arka kamera karesinde beyaz yüzeyler nötrdü (R/G ~1.00, B/G 0.97-1.02). Yani fark bariz bir beyaz dengesi hatası değil, kameranın kendi renk işlemesiyle Photon'unki arasında.
+- Deklanşör anındaki vizör karesi (`MainActivity.lastFrame`) motora verilir. Photon fotoğrafı render ettikten sonra, JPEG'e kodlamadan önce, iki görüntü 64 hücreye bölünüp doğrusal ışıkta ortalanır. Vizörün gürültüsü ve iki görüntü arasındaki küçük kayma bu yüzden hesaba girmez.
+- Hücrelerin ortalama ln(R/G), ln(B/G) farkı beyaz dengesi kazancını verir (en çok ~0.67x-1.5x). Ortalama renk yayılımı oranı doygunluğu verir (0.8-1.25). İkisi tek bir 3x3 doğrusal sRGB matrisi olur. Gri tonlar parlaklığını korur, ton ve HDR Photon'da kalır.
+- Karanlık (sRGB ~28 altı) ve patlamış hücreler sayılmaz. İki görüntüden birinde hücrelerin %15'inden azı kullanılabilirse fotoğraf kendi renginde kalır.
+- Photon kaynağı değişmez. `PatchPhotonSources`, derlemede `NativeFrame.basePixels()` ekler ve `HdrxProcessor` kodlamadan önce `PhotonEngine.beforeEncode` çağırır. Bu adım başarısız olursa fotoğraf kendi rengiyle kaydedilir.
+- Log etiketi `ViewfinderColour`: hücre sayıları, R/B kazancı, doygunluk, süre.
+- Cihazda doğrulanmadı.
+
 ## v1.23.0
 
 VIEWFINDER (Vizör) modunda düşük ışıkta doku. Renk ve ton değişmedi.

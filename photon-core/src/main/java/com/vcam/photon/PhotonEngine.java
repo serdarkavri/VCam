@@ -1,6 +1,7 @@
 package com.vcam.photon;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
@@ -24,6 +25,7 @@ import com.particlesdevs.photoncamera.capture.ZoomController;
 import com.particlesdevs.photoncamera.processing.ImageFrame;
 import com.particlesdevs.photoncamera.processing.ProcessingEventsListener;
 import com.particlesdevs.photoncamera.processing.encoder.ImageFormatConfig;
+import com.particlesdevs.photoncamera.processing.encoder.NativeFrame;
 import com.particlesdevs.photoncamera.processing.parameters.ExposureIndex;
 import com.particlesdevs.photoncamera.processing.parameters.FrameNumberSelector;
 import com.particlesdevs.photoncamera.processing.parameters.IsoExpoSelector;
@@ -125,10 +127,12 @@ public final class PhotonEngine {
         final CaptureRequest request;
         // Rendered with VcamPlus's colours
         final boolean vcamPlus;
+        // The viewfinder at the shutter press: a VcamPlus photo takes on its colour. May be null.
+        final Bitmap viewfinder;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
                      int rotationDegrees, Style style, List<Frame> frames, CaptureRequest request,
-                     boolean vcamPlus) {
+                     boolean vcamPlus, Bitmap viewfinder) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
@@ -137,6 +141,25 @@ public final class PhotonEngine {
             this.frames = frames;
             this.request = request;
             this.vcamPlus = vcamPlus;
+            this.viewfinder = viewfinder;
+        }
+    }
+
+    // The viewfinder the photo being processed takes its colour from. PROCESSING_LOCK only.
+    private static Bitmap viewfinderOfShot;
+
+    /**
+     * Called by HDRX (patched in by PatchPhotonSources) with the rendered photo, right before it
+     * is encoded. A failure here only costs the photo the viewfinder's colour.
+     */
+    public static void beforeEncode(NativeFrame rendered) {
+        Bitmap viewfinder = viewfinderOfShot;
+        if (viewfinder == null) return;
+        try {
+            ViewfinderColour.match(rendered.basePixels(), rendered.width(), rendered.height(),
+                    viewfinder);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "photo kept its own colour", e);
         }
     }
 
@@ -477,6 +500,7 @@ public final class PhotonEngine {
                 look = VcamPlus.writeLook(context, front, lift);
             }
             VcamPlus.select(context, look);
+            viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
             HashMap<Long, Double> exposures = new HashMap<>();
@@ -492,6 +516,7 @@ public final class PhotonEngine {
                         burst.rotationDegrees, burst.characteristics, burst.result,
                         burst.request != null ? burst.request : burst.result.getRequest(), outcome);
             } finally {
+                viewfinderOfShot = null;
                 for (ImageFrame frame : frames) {
                     if (frame.buffer != null) frame.close();
                 }
