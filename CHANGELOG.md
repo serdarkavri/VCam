@@ -11,7 +11,7 @@ Samsung'un cihazdaki kamera işleme kütüphaneleri için fizibilite testi (13.1
 - Termux ön testi (`untrusted_app` alanı): `/system/lib64` kütüphaneleri (`libLocalTM_pcc`, `libMultiFrameProcessing30`, `libSwIsp_wrapper_v1`) yükleniyor, fabrikaları nesne kurup bırakıyor. `/vendor/lib64` kütüphaneleri yürütülebilir dosyanın ad alanına kapalı; uygulamada `<uses-native-library>` ile açılması gerekiyor.
 - Manifest 13 Samsung kütüphanesini `<uses-native-library android:required="false">` ile ister (başka telefonlarda kurulum etkilenmez).
 - Gelişmiş ayarlarda "Samsung libraries test" düğmesi (yalnız Samsung'da): her kütüphaneyi `dlopen` ile yükler, sürümünü okur, argümansız fabrikasıyla bir motor nesnesi kurar ve bırakır. Görüntü işlenmez. `__*_Create` fabrikalarının bırakma fonksiyonu yok, küçük nesne bellekte kalır. Kod `util/SamsungLibProbe.kt`, `cpp/samsung_probe.cpp` (`libvcamstack`), log `SamsungProbe` (her adımdan önce satır yazar; bir kütüphane süreci düşürürse son satır yerini gösterir).
-- Cihazda doğrulanmadı.
+- Cihazda (S25 Ultra, 2026-12-11): 13 kütüphanenin hepsi yüklendi, motor nesneleri kuruldu ve bırakıldı, çökme yok. Sürümler: `libLocalTM_wrapper` 1.1 (101), `libLocalTM_pcc` ve `libSwIsp_wrapper_v1` 1.0 (100).
 
 ## v1.28.0
 
