@@ -2,6 +2,16 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.25.1
+
+Sam Engine: düşük ışıkta bozulan ön kamera fotoğrafları düzeldi (eğri sürümü 2).
+
+- Sorun (v1.25.0, ön kamera, loş oda, ISO 340-910): yüzde lekeler büyüyordu, siyah kazağın dokusu kayboluyordu. İlk ön eğri Vcam parlaklığı 54 ile 70 arasında 2.5 kat dikti. Bu, birleştirmenin loşta bıraktığı gürültü lekelerini büyütüyordu. Gölgeyi de fazla koyultuyordu (36 → 20). Aynı sahnenin Samsung fotoğrafında (`20261211_183624`) Vcam 38 için Samsung 30; eğri 21 veriyordu.
+- Ön eğri yeniden uyduruldu. Veri: 3 sıcak lamba sahnesi ve bu loş sahne. Sam eğrisi ölçümden önce geri alındı. Her şeyi koyu veren loş oda sahnesi (`175533`) dışarıda kaldı: orada fark pozlamadan geliyor, ton eğrisinden değil (12.4). Her sahne yalnız ötekilerden uydurulan modelle ölçüldüğünde ΔE 2.1-2.8 (önce 2.2-3.0). Loş sahnede eğrisiz 3.9, v1 3.1, yeni eğri 2.4.
+- Ölçülen noktaların köşegenden farkı 1-2-1 yumuşatılır, uçlar kalır (`SamTone.smoothed`). En dik eğim önde 1.75'ten 1.33'e, arkada 1.88'den 1.44'e iner. Bunun bedeli çiftlerde ortalama renk hatasında en çok +0.2.
+- EXIF Software artık "VcamPlus Sam 2".
+- Cihazda doğrulanmadı. Telefondaki fotoğrafın v1 eğrisi geri alınıp v2 uygulandığında yüz ve kazak kesitlerinde leke büyümüyor. Photon'un ISO 900'deki kendi gürültü azaltma lekeleri eğrisiz fotoğrafta da var.
+
 ## v1.25.0
 
 Sam Engine'in ilk uygulama adımı (12.3) ve EXIF'in her fotoğrafta kalması.

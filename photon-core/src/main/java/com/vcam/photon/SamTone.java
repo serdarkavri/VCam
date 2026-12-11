@@ -15,20 +15,21 @@ import java.util.stream.IntStream;
  * <p>
  * Like samfit's model, a pixel's luma (BT.601 weights on the 8-bit sRGB values) goes through the
  * curve and all three channels are scaled by the same gain, so brightness changes and hue stays.
- * The measured points are joined by a monotone cubic, from black to white, so the curve has no
- * corners that could show as bands in smooth gradients.
+ * The measured points are smoothed first (see {@link #smoothed}), then joined by a monotone cubic
+ * from black to white, so the curve has no corners that could show as bands in smooth gradients.
  */
 public final class SamTone {
     private static final String TAG = "SamTone";
 
     /** Bumped whenever a curve changes; the photo's EXIF Software tag carries it. */
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
 
-    // Vcam luma to Samsung luma, after white balance. Warm lamp scenes only: front 4, back 2
-    // (samfit fit, 2026-12-11).
+    // Vcam luma to Samsung luma, after white balance (samfit fit, 2026-12-11). Front: 3 warm lamp
+    // scenes and 1 dim room at ISO ~900; a dim room whose Samsung photo is darker at every tone
+    // is left out, that is exposure, not tone. Back: 2 warm lamp scenes.
     private static final float[][] FRONT_POINTS = {
-            {15, 10}, {24, 15}, {36, 20}, {54, 39}, {70, 74}, {124, 134}, {139, 146},
-            {152, 164}, {167, 181},
+            {15, 10}, {23, 15}, {37, 30}, {53, 52}, {70, 74}, {88, 94}, {109, 113}, {122, 133},
+            {139, 147}, {152, 164}, {166, 183}, {180, 194},
     };
     private static final float[][] BACK_POINTS = {
             {15, 12}, {27, 19}, {37, 29}, {53, 56}, {69, 75}, {88, 95}, {102, 114},
@@ -49,11 +50,12 @@ public final class SamTone {
 
     private SamTone(String side, float[][] points) {
         this.side = side;
+        float[] outputs = smoothed(points);
         float[] xs = new float[points.length + 2];
         float[] ys = new float[points.length + 2];
         for (int i = 0; i < points.length; i++) {
             xs[i + 1] = points[i][0];
-            ys[i + 1] = points[i][1];
+            ys[i + 1] = outputs[i];
         }
         xs[xs.length - 1] = 255;
         ys[ys.length - 1] = 255;
@@ -112,6 +114,27 @@ public final class SamTone {
         });
         Log.i(TAG, side + " curve v" + VERSION + ", "
                 + (SystemClock.elapsedRealtime() - start) + " ms");
+    }
+
+    /**
+     * The points' outputs, their offsets from the diagonal smoothed 1-2-1 with the end points
+     * kept. Medians of neighbouring luma bins wobble by a few levels, and a steep piece of the
+     * curve grows the low light noise the merge leaves: the first front curve rose with slope 2.5
+     * between 54 and 70 and blotched skin at ISO 900. Smoothing brings the steepest slope down to
+     * about 1.3 (front) and 1.4 (back) for a mean colour error at most 0.2 higher on the pairs.
+     */
+    private static float[] smoothed(float[][] points) {
+        int n = points.length;
+        float[] offset = new float[n];
+        for (int i = 0; i < n; i++) offset[i] = points[i][1] - points[i][0];
+        float[] out = new float[n];
+        for (int i = 0; i < n; i++) {
+            float o = i == 0 || i == n - 1
+                    ? offset[i]
+                    : (offset[i - 1] + 2 * offset[i] + offset[i + 1]) / 4;
+            out[i] = points[i][0] + o;
+        }
+        return out;
     }
 
     private static int scaled(int channel, int gain) {

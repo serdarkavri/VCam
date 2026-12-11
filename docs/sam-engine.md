@@ -86,3 +86,20 @@ Bulgular:
 - Piksel başına: Y = 0.299 R + 0.587 G + 0.114 B (8 bit sRGB), kazanç = eğri(Y) / Y, üç kanal bu kazançla çarpılır, 255'te kesilir. samfit `Model::toned` ile aynı.
 - Eğri değişirse `SamTone.VERSION` artar. EXIF Software "VcamPlus Sam N" eğri sürümünü gösterir.
 - Doğrulama: çekim kuralıyla Samsung + Vcam (anahtar açık) çifti, sonra `samfit`. Beklenen: `tone` satırı köşegene yakın, ham ΔE düşer. Beyaz dengesi farkı kaldığı için ΔE 12.2 tablosundaki "+ ton" sütunundan yüksek kalabilir. Anahtar kapalı aynı sahne karşılaştırma için.
+
+## v1.25.0 cihaz testi ve eğri sürümü 2 (2026-12-11 18:34-18:36)
+
+- Ön kamera, loş oda, VcamPlus + Sam 1, ISO 343-913, 1/33 s. Kullanıcı: düşük ışıkta fotoğraf bozuk. 1:1 kesit: yüzde lekeler belirgin, siyah kazak dokusuz siyah. Eğri geri alınınca (`untone`: ters eğri, kazanç aynı) ikisi de büyük ölçüde kayboluyor. Sebep eğri: Vcam Y 54-70 arası eğim 2.5, gölge 36 → 20.
+- Çift `20261211_183624` / `IMG_20261211_183604_967` (`match` 0.51). Sam 1 sonrası ton: 21→30, 37→49, 71→55. Yani Samsung gölgede daha açık, 60-70 arasında daha koyu. Eğri öncesi değerlerle: 20→13, 38→30, 53→49, 62→51, 80→83, 111→113, 172→182.
+- Yeniden uydurma (`samfit fit`). Önde 4 sahne: `165650`, `170233`, `170353` ve eğrisi geri alınmış `183604`. `175533` dışarıda: Samsung orta tonu da koyu veriyor (141→125), bu pozlama farkı. Onu katınca ötekilerin tahmini kötüleşiyor (`183604` için 2.5 yerine 3.0).
+- Ön, beyaz dengesinden sonra: 15→10 23→15 37→30 53→52 70→74 88→94 109→113 122→133 139→147 152→164 166→183 180→194. Arka eğri aynı.
+- Yumuşatma: noktaların köşegenden farkı 1-2-1 (uçlar kalır), sonra tekdüze kübik. Bin medyanlarının dalgası (önde 109-152 arası eğim 0.8 ile 1.5 arasında gidip geliyor) ciltte yerel kontrast oynaması yapardı. Ortalama ΔE (sahnenin kendi beyaz dengesiyle / onsuz), eğrisiz → v1 → v2:
+  - `183604`: 3.9/4.2 → 3.1/3.5 → 2.4/2.9
+  - `165650`: 5.7/6.2 → 2.9/4.0 → 3.1/4.3
+  - `170233`: 4.2/4.9 → 2.1/3.4 → 2.1/3.5
+  - `170353`: 4.5/4.8 → 2.1/3.0 → 2.0/3.0
+  - `175533`: 7.7/9.9 → 4.1/6.1 → 7.0/9.2 (dışarıda bırakılan pozlama farkı)
+  - Arka `165929`, beyaz dengesi yok: 7.8 → 3.8 → 4.0. `174952`: 6.8 → 5.4 → 5.3.
+- En dik eğim önde 2.5 → 1.33, arkada 1.88 → 1.44.
+- Ders: eğri yalnız ΔE ile seçilmez. Bin medyanları dalgalı. Dik bir parça, loşta birleştirmenin bıraktığı gürültüyü büyütür. Eğim 1.5'i geçmesin.
+
