@@ -45,3 +45,36 @@ Arka kamera, 2 çift:
 - ΔE76 ortalama 7.8-8.0; global ton + matristen sonra 3.1.
 
 Sonuç: farkın yaklaşık üçte ikisi global bir ton eğrisi ve renk dönüşümüyle kapanıyor. Kalanı yerel (yüz, yerel ton eşleme) ya da hizalama hatası. Arka kamerada parlak alan farkı tek bir sahneden genellenemez; sahneye bağlı olabilir (12.4).
+
+## Sıcak lamba (2026-12-11 17:46-17:49)
+
+- Arka: `20261211_174943` / `IMG_20261211_174952_295` (`match` 0.78, iyi çift). Nötr: Vcam R/G 1.19 B/G 0.85 (b +8.8), Samsung R/G 1.10 B/G 0.94 (b +3.7): Samsung lamba sıcaklığını biraz bırakıyor, Vcam daha sarı. Ton: gölge aynı (15 → 12), orta ve parlak alan Samsung'da +10..+16 açık (p50 138 / 153, p99 216 / 234). Sarı battaniye doygunluğu 1.07, ton +4.8 derece. ΔE76 6.8 → global sonrası 2.0.
+- Ön: `20261211_174610` ile `IMG_20261211_174642_187`, `174906_793`, `174920_959` (`match` 0.23-0.40, el ile çekim, telefon ~8 derece dönmüş, yüz yaklaşmış: güvenilmez). Eğilim: Vcam griyi çok sıcak veriyor (R/G 1.25-1.30, b +11..+13; Samsung R/G 0.91, b -1). Samsung lambayı nötrlüyor. Vcam genelde daha açık (p50 ~100 / ~80), cilt daha doygun (Samsung/Vcam 0.54) ve daha açık (L -8.5).
+- Ön, telefon sabit: `20261211_175515` / `IMG_20261211_175533_036` (`match` 0.52, yüz örtüşüyor, iyi çift; `175540_964` benzer sonuç verdi). Nötr: Vcam R/G 1.19 B/G 0.88 (a +3.1 b +6.6), Samsung R/G 0.95 B/G 0.95 (a -1.8 b +1.4). Ton: Samsung her yerde koyu (30 → 15, 55 → 30, 141 → 125, 183 → 167; p1 25 / 10, p50 84 / 67, p99 aynı). Cilt: Samsung doygunluğu 0.70, ton +6.7 derece (daha sarı), L -5.7. ΔE76 9.9 → global sonrası 2.0.
+
+## 12.2 ilk uydurma (2026-12-11)
+
+`samfit fit` ile. Veri yalnız sıcak lamba. Vcam kareleri Photon motorundan: JPEG kalitesi 98, Photon `JPG_QUALITY`. EXIF silindiği için VcamPlus mı Photon mu, ayırt edilemedi. Ön kamerada 4 sahne: `165650`, `170233`, `170353`, `175533`. Arka kamerada 2 sahne: `165929`, `174952`.
+
+Model:
+- Beyaz dengesi her sahnede ayrı. Samsung'un gri verdiği yamalardan doğrusal R ve B kazancı çıkarılır.
+- Ton eğrisi ve griyi koruyan 3x3 matris her taraf için ortak.
+- Doğrulama: her sahne, yalnız öteki sahnelerden uydurulan modelle ölçülür.
+
+| sahne | R kazancı | B kazancı | ΔE ham | beyaz dengesi | + ton | + matris | hepsi ötekilerden |
+|---|---|---|---|---|---|---|---|
+| ön 165650 | 0.88 | 1.03 | 6.2 | 5.7 | 3.8 | 3.7 | 3.7 |
+| ön 170233 | 0.88 | 0.99 | 4.9 | 4.2 | 2.0 | 2.0 | 2.2 |
+| ön 170353 | 0.91 | 1.00 | 4.8 | 4.5 | 2.2 | 2.2 | 2.6 |
+| ön 175533 | 0.80 | 1.09 | 9.9 | 7.7 | 6.6 | 6.6 | 7.6 |
+| arka 165929 | 1.02 | 1.03 | 7.8 | 7.8 | 5.0 | 5.0 | 6.7 |
+| arka 174952 | 0.93 | 1.11 | 6.8 | 5.8 | 3.7 | 3.9 | 6.0 |
+
+Bulgular:
+- Matris ölçülebilir bir katkı vermiyor. Renk farkı beyaz dengesiyle tondan geliyor. Ön kamerada cildin Samsung'dan doygun görünmesi de beyaz dengesiyle kapanıyor: model sonrası cilt doygunluk oranı 0.97, ton -0.9 derece. 12.3'te matris yok.
+- Beyaz dengesi sahneye bağlı, sabit bir tabloya konamaz. Samsung sıcak lambayı nötrlüyor: ön kamerada gri R/G 0.95-1.01. Vcam'de aynı gri 1.12-1.25. Gün ışığında Vcam zaten nötr (v1.24.0 notu), aynı kazanç orada fotoğrafı maviye çevirir. 12.4 kuralı: Vcam'de kalan sıcak kayma ölçülür. Ön kamerada neredeyse tamamı alınır, arka kamerada yaklaşık yarısı. Arka 174952'de Samsung, Vcam kaymasının ln oranının ~%55'ini bırakıyor.
+- Ton eğrisi taraftan tarafa farklı, sahneden sahneye tutarlı (Vcam Y → Samsung Y, beyaz dengesinden sonra):
+  - Ön: 15→10, 24→15, 36→20, 54→39, 70→74, 124→134, 139→146, 152→164, 167→181. Gölge koyu, parlak alan açık.
+  - Arka: 15→12, 27→19, 37→29, 53→56, 69→75, 88→95, 102→114, 118→131, 139→155, 151→167, 171→192, 184→207, 197→213, 213→229. Orta ton ve parlak alan açık.
+- Ön 175533 daha loş bir oda. Samsung orada her tonu koyu veriyor (p50 67, Vcam 84), ortak eğri bunu açıklamıyor. Samsung loş sahneyi loş bırakıyor, Photon açıyor. Ton sahnenin parlaklığına bağlı (12.4). Bunun için pozlama bilgisi gerekir, yani EXIF'i açık çekim.
+- 3B LUT bu veriyle uydurulamaz: renk çeşitliliği az, matris bile katkı vermiyor. Gün ışığı, pencere, loş ve ters ışık çiftleri eksik.

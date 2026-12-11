@@ -8,6 +8,7 @@
 // Build and run in Termux (libjpeg-turbo):
 //   clang++ -O2 -std=c++17 -o $CLAUDE_JOB_DIR/tmp/samfit tools/samfit/samfit.cpp -ljpeg
 //   samfit SAMSUNG.jpg VCAM.jpg [--view side.jpg] [--samples pair.csv]
+//   samfit fit SCENE1.csv SCENE2.csv ...     (one camera side, see fitMain)
 // --view writes three panels: Samsung with the patches used (green) and dropped as moved (red),
 // the Vcam photo warped onto it, and a checkerboard of the two to judge the alignment.
 
@@ -543,6 +544,8 @@ bool invert(const double* a, double* r) {
 struct Model {
     Curve curve;
     double m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    // Rows that add up to one: greys stay grey and the white balance stays outside the model
+    bool keepGrey = false;
 
     void toned(const float* v, float lin[3]) const {
         const float y = luma(v);
@@ -558,9 +561,15 @@ struct Model {
         }
     }
 
+    void fitKeepingGrey(const std::vector<Patch>& ps);
+
     // Least squares: m = (sum s t^T) (sum t t^T)^-1
     void fit(const std::vector<Patch>& ps) {
         curve.fit(ps);
+        if (keepGrey) {
+            fitKeepingGrey(ps);
+            return;
+        }
         double a[9] = {0}, b[9] = {0};
         for (const Patch& p : ps) {
             if (p.moved) continue;
@@ -590,6 +599,35 @@ struct Model {
         }
     }
 };
+
+// Row i is e_i + (ka, kb, -ka - kb): what is left after the tone, regressed on the two colour
+// differences
+void fitRowsKeepingGrey(Model& model, const std::vector<Patch>& ps) {
+    for (int i = 0; i < 3; i++) {
+        double a00 = 0, a01 = 0, a11 = 0, b0 = 0, b1 = 0;
+        for (const Patch& p : ps) {
+            if (p.moved) continue;
+            float t[3];
+            model.toned(p.v, t);
+            const double x0 = t[0] - t[2], x1 = t[1] - t[2], r = linear(p.s[i]) - t[i];
+            a00 += x0 * x0;
+            a01 += x0 * x1;
+            a11 += x1 * x1;
+            b0 += x0 * r;
+            b1 += x1 * r;
+        }
+        const double ridge = 0.02 * (a00 + a11) + 1e-9;
+        a00 += ridge;
+        a11 += ridge;
+        const double det = a00 * a11 - a01 * a01;
+        const double ka = (b0 * a11 - b1 * a01) / det, kb = (a00 * b1 - a01 * b0) / det;
+        model.m[i * 3] = (i == 0) + ka;
+        model.m[i * 3 + 1] = (i == 1) + kb;
+        model.m[i * 3 + 2] = (i == 2) - ka - kb;
+    }
+}
+
+void Model::fitKeepingGrey(const std::vector<Patch>& ps) { fitRowsKeepingGrey(*this, ps); }
 
 // Patches the global transform misses by far, though their brightness agreed
 int dropMovedColour(std::vector<Patch>& ps, const Model& model) {
@@ -696,9 +734,166 @@ void paintBox(Rgb& im, int x0, int y0, int side, uint8_t r, uint8_t g, uint8_t b
     }
 }
 
+// Vcam to Samsung white balance of one scene, as gains on linear red and blue
+struct Gains {
+    double r = 1, b = 1;
+    int neutral = 0;
+};
+
+// Where Samsung's patch is grey, Vcam's colour is the cast to take out
+Gains whiteBalance(const std::vector<Patch>& ps) {
+    double sl[3] = {0, 0, 0}, vl[3] = {0, 0, 0};
+    Gains g;
+    for (const Patch& p : ps) {
+        const Lab ls = toLab(p.s);
+        if (ls.chroma() >= NEUTRAL_CHROMA || ls.L <= 25) continue;
+        for (int k = 0; k < 3; k++) {
+            sl[k] += linear(p.s[k]);
+            vl[k] += linear(p.v[k]);
+        }
+        g.neutral++;
+    }
+    if (g.neutral < 10) return g;
+    g.r = (sl[0] / sl[1]) / (vl[0] / vl[1]);
+    g.b = (sl[2] / sl[1]) / (vl[2] / vl[1]);
+    return g;
+}
+
+std::vector<Patch> balanced(const std::vector<Patch>& ps, const Gains& g) {
+    std::vector<Patch> out = ps;
+    for (Patch& p : out) {
+        p.v[0] = encode(float(linear(p.v[0]) * g.r));
+        p.v[1] = encode(linear(p.v[1]));
+        p.v[2] = encode(float(linear(p.v[2]) * g.b));
+    }
+    return out;
+}
+
+float meanError(const std::vector<Patch>& ps, const Model* model) {
+    double sum = 0;
+    for (const Patch& p : ps) {
+        float o[3] = {p.v[0], p.v[1], p.v[2]};
+        if (model) model->apply(p.v, o);
+        sum += deltaE(o, p.s);
+    }
+    return ps.empty() ? 0.f : float(sum / ps.size());
+}
+
+bool readSamples(const char* path, std::vector<Patch>& out) {
+    FILE* f = fopen(path, "r");
+    if (!f) return false;
+    char header[256];
+    if (!fgets(header, sizeof header, f)) {
+        fclose(f);
+        return false;
+    }
+    Patch p{0, 0, {0, 0, 0}, {0, 0, 0}, 0};
+    while (fscanf(f, "%f,%f,%f,%f,%f,%f,%d", &p.v[0], &p.v[1], &p.v[2], &p.s[0], &p.s[1],
+                  &p.s[2], &p.pixels) == 7) {
+        out.push_back(p);
+    }
+    fclose(f);
+    return !out.empty();
+}
+
+Model sharedModel(const std::vector<std::vector<Patch>>& pairs,
+                  const std::vector<Gains>& gains, int leaveOut, bool matrix) {
+    std::vector<Patch> all;
+    for (size_t i = 0; i < pairs.size(); i++) {
+        if (int(i) == leaveOut) continue;
+        const std::vector<Patch> b = balanced(pairs[i], gains[i]);
+        all.insert(all.end(), b.begin(), b.end());
+    }
+    Model m;
+    m.keepGrey = true;
+    m.fit(all);
+    if (!matrix) std::fill(m.m, m.m + 9, 0.0), m.m[0] = m.m[4] = m.m[8] = 1;
+    return m;
+}
+
+// samfit fit A.csv B.csv ...: one camera side, one CSV per scene. White balance is fitted per
+// scene, tone and colour are shared; each scene is checked against a model fitted on the others.
+// The "left" lines are per Samsung hue what the full model fitted on all scenes still misses.
+int fitMain(int count, char** paths) {
+    std::vector<std::vector<Patch>> pairs(static_cast<size_t>(count));
+    std::vector<Gains> gains(static_cast<size_t>(count));
+    for (int i = 0; i < count; i++) {
+        if (!readSamples(paths[i], pairs[size_t(i)])) {
+            fprintf(stderr, "cannot read %s\n", paths[i]);
+            return 1;
+        }
+        gains[size_t(i)] = whiteBalance(pairs[size_t(i)]);
+    }
+    // dE of each scene: as it is, with its own white balance, then with tone (and matrix) fitted
+    // on the other scenes only, and last with the other scenes' white balance too
+    printf("scene                      patches grey  gain R  gain B | dE raw    wb  +tone  "
+           "+matrix  all from others\n");
+    for (int i = 0; i < count; i++) {
+        const size_t k = size_t(i);
+        const Model others = sharedModel(pairs, gains, i, true);
+        const Model othersTone = sharedModel(pairs, gains, i, false);
+        // White balance a fixed table would carry: the mean of the other scenes'
+        Gains mean;
+        int n = 0;
+        double lr = 0, lb = 0;
+        for (int j = 0; j < count; j++) {
+            if (j == i) continue;
+            lr += std::log(gains[size_t(j)].r);
+            lb += std::log(gains[size_t(j)].b);
+            n++;
+        }
+        if (n) {
+            mean.r = std::exp(lr / n);
+            mean.b = std::exp(lb / n);
+        }
+        const std::vector<Patch> own = balanced(pairs[k], gains[k]);
+        printf("%-26s %7zu %4d  %6.3f  %6.3f | %6.1f %5.1f  %5.1f  %7.1f  %14.1f\n", paths[i],
+               pairs[k].size(), gains[k].neutral, gains[k].r, gains[k].b,
+               meanError(pairs[k], nullptr), meanError(own, nullptr),
+               count > 1 ? meanError(own, &othersTone) : 0.f,
+               count > 1 ? meanError(own, &others) : 0.f,
+               count > 1 ? meanError(balanced(pairs[k], mean), &othersTone) : 0.f);
+    }
+
+    const Model model = sharedModel(pairs, gains, -1, true);
+    printf("tone     vcam Y -> samsung Y, after white balance:");
+    for (size_t i = 0; i < model.curve.in.size(); i++) {
+        printf(" %.0f->%.0f", model.curve.in[i], model.curve.out[i]);
+    }
+    const double* m = model.m;
+    printf("\nmatrix   linear, grey kept: %.3f %.3f %.3f / %.3f %.3f %.3f / %.3f %.3f %.3f\n",
+           m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+
+    // What the model leaves per Samsung hue
+    std::vector<float> ratio[8], shift[8], lift[8];
+    for (size_t i = 0; i < pairs.size(); i++) {
+        for (const Patch& p : balanced(pairs[i], gains[i])) {
+            float o[3];
+            model.apply(p.v, o);
+            const Lab ls = toLab(p.s), lo = toLab(o);
+            if (ls.chroma() < COLOURED_CHROMA || lo.chroma() <= 1) continue;
+            const int sector = int((ls.hue() + 22.5f) / 45) % 8;
+            ratio[sector].push_back(ls.chroma() / lo.chroma());
+            float d = ls.hue() - lo.hue();
+            if (d > 180) d -= 360;
+            if (d < -180) d += 360;
+            shift[sector].push_back(d);
+            lift[sector].push_back(ls.L - lo.L);
+        }
+    }
+    printf("left     Samsung hue: patches, chroma samsung/model, hue shift deg, L samsung-model\n");
+    for (int i = 0; i < 8; i++) {
+        if (ratio[i].size() < 5) continue;
+        printf("         %-12s %4zu  %.2f  %+5.1f  %+5.1f\n", HUE_NAMES[i], ratio[i].size(),
+               median(ratio[i]), median(shift[i]), median(lift[i]));
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "fit")) return fitMain(argc - 2, argv + 2);
     const char* paths[2] = {nullptr, nullptr};
     const char* viewPath = nullptr;
     const char* samplesPath = nullptr;
