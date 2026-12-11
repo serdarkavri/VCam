@@ -869,6 +869,8 @@ open class MainActivity : AppCompatActivity(),
         imagePreview = binding.imagePreview
         previewView = binding.preview
         previewView.scaleType = PreviewView.ScaleType.FIT_START
+        // The window whose brightness a front camera screen flash raises
+        previewView.setScreenFlashWindow(window)
         previewContainer = binding.previewContainer
         bottomOverlay = binding.bottomOverlay
         scaleGestureDetector = ScaleGestureDetector(this, this)

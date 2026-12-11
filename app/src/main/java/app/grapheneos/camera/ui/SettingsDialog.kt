@@ -1108,6 +1108,10 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                 ImageCapture.FLASH_MODE_AUTO -> R.drawable.flash_auto_circle to R.string.flash_auto
                 else -> R.drawable.flash_off_circle to R.string.flash_off
             }
+        } else if (camConfig.isScreenFlashAvailable &&
+            camConfig.flashMode == ImageCapture.FLASH_MODE_SCREEN
+        ) {
+            R.drawable.flash_on_circle to R.string.screen_flash
         } else {
             R.drawable.flash_off_circle to R.string.flash_off
         }

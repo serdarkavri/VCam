@@ -446,6 +446,23 @@ class CamConfig(private val mActivity: MainActivity) {
     val isFlashAvailable: Boolean
         get() = camera?.cameraInfo?.hasFlashUnit() ?: false
 
+    // A front camera without a flash unit lights the scene with the screen (FLASH_MODE_SCREEN):
+    // CameraX raises a white overlay at full brightness and lets exposure settle on it before the
+    // shot. Photos taken through ImageCapture only.
+    val isScreenFlashAvailable: Boolean
+        get() = lensFacing == CameraSelector.LENS_FACING_FRONT && !isFlashAvailable &&
+                !isVideoMode && !isPhotonBurst && !isViewfinderMode && imageCapture != null &&
+                mActivity.previewView.screenFlash != null
+
+    // ImageCapture rejects the screen flash on any other camera, so a stored screen flash
+    // stays off there (the stored value is kept for the front camera)
+    private fun usableFlashMode(mode: Int): Int =
+        if (mode == ImageCapture.FLASH_MODE_SCREEN && !isScreenFlashAvailable) {
+            ImageCapture.FLASH_MODE_OFF
+        } else {
+            mode
+        }
+
     var isTorchOn: Boolean = false
         get() {
             return camera?.cameraInfo?.torchState?.value == TorchState.ON
@@ -552,7 +569,7 @@ class CamConfig(private val mActivity: MainActivity) {
                 }
             }
 
-            imageCapture?.flashMode = flashMode
+            imageCapture?.flashMode = usableFlashMode(flashMode)
             mActivity.settingsDialog.updateFlashMode()
         }
 
@@ -1629,6 +1646,12 @@ class CamConfig(private val mActivity: MainActivity) {
                 else -> ImageCapture.FLASH_MODE_OFF
             }
 
+        } else if (isScreenFlashAvailable) {
+            flashMode = if (flashMode == ImageCapture.FLASH_MODE_SCREEN) {
+                ImageCapture.FLASH_MODE_OFF
+            } else {
+                ImageCapture.FLASH_MODE_SCREEN
+            }
         } else {
             mActivity.showMessage(
                 getString(R.string.flash_unavailable_in_selected_mode)
@@ -2522,7 +2545,19 @@ class CamConfig(private val mActivity: MainActivity) {
 
                     it.setResolutionSelector(resolutionSelectorBuilder.build())
 
-                    it.setFlashMode(flashMode)
+                    // The screen flash needs its overlay before the mode may be set
+                    val screenFlash = mActivity.previewView.screenFlash
+                    val frontScreenFlash = lensFacing == CameraSelector.LENS_FACING_FRONT &&
+                            screenFlash != null && !isVideoMode
+                    if (frontScreenFlash) it.setScreenFlash(screenFlash!!)
+                    val storedFlash = flashMode
+                    it.setFlashMode(
+                        if (storedFlash == ImageCapture.FLASH_MODE_SCREEN && !frontScreenFlash) {
+                            ImageCapture.FLASH_MODE_OFF
+                        } else {
+                            storedFlash
+                        }
+                    )
 
                     it.setJpegQuality(photoQuality)
 

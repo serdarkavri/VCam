@@ -42,6 +42,7 @@
     <string name="flash_off">Flash off</string>
     <string name="flash_on">Flash on</string>
     <string name="flash_auto">Flash auto</string>
+    <string name="screen_flash">Screen flash</string>
     <string name="grid_off">Grid off</string>
     <string name="grid_3x3">Grid 3 by 3</string>
     <string name="grid_4x4">Grid 4 by 4</string>
