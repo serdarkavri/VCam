@@ -37,7 +37,7 @@ public final class VcamPlus {
     private static final String LOOK_KEY = "pref_tunable_initial_postlut";
     private static final String LOOK_PREFIX = "vcamplus_";
     // Part of the file name: raise it when a curve or a colour constant changes
-    private static final int LOOK_VERSION = 4;
+    private static final int LOOK_VERSION = 5;
     // Photon's tiled table: 8 x 8 tiles of 64 x 64, one tile per blue level
     private static final int TILES = 8;
     private static final int LEVELS = 64;
@@ -67,8 +67,11 @@ public final class VcamPlus {
     // strength for each: the gamma that raises the dark and middle tones
     private static final float[] FACE_SHADED_BELOW = {0.90f, 0.65f, 0.45f};
     private static final float[] FACE_LIFT_GAMMA = {0.88f, 0.76f, 0.65f};
-    // The lift comes in over the blacks and goes again before the highlights
-    private static final float LIFT_FULL_FROM = 0.25f;
+    // Lifted skin turns red: the share of colour each strength takes out of all but strong colours
+    private static final float[] FACE_LIFT_FADE = {0.08f, 0.17f, 0.25f};
+    // The lift comes in above the blacks and goes again before the highlights
+    private static final float LIFT_FROM = 0.05f;
+    private static final float LIFT_FULL_FROM = 0.35f;
     private static final float LIFT_FADES_FROM = 0.45f;
     private static final float LIFT_ENDS_AT = 0.85f;
     // Written by versions 1.17 and 1.18: they deepened the shade on a face lit from behind
@@ -260,9 +263,13 @@ public final class VcamPlus {
     private static void look(boolean front, int lift, float[] rgb) {
         float luma = luma(rgb);
         if (luma <= 0) return;
-        if (front) frontColour(rgb, luma);
+        float weight = lift > 0 ? liftWeight(luma) : 0;
+        if (front) frontColour(rgb, luma, lift > 0 ? FACE_LIFT_FADE[lift - 1] * weight : 0);
 
-        float lifted = lift > 0 ? lift(FACE_LIFT_GAMMA[lift - 1], luma) : luma;
+        // Dark and middle tones raised by a gamma, black and the highlights left as they are
+        float lifted = lift > 0
+                ? luma + weight * ((float) Math.pow(luma, FACE_LIFT_GAMMA[lift - 1]) - luma)
+                : luma;
         float toned = front
                 ? tone(FRONT_TONE_IN, FRONT_TONE_OUT, lifted)
                 : tone(REAR_TONE_IN, REAR_TONE_OUT, lifted);
@@ -277,15 +284,17 @@ public final class VcamPlus {
     }
 
     // Hue and saturation of one colour of the front camera. Its brightness stays.
-    private static void frontColour(float[] rgb, float luma) {
+    private static void frontColour(float[] rgb, float luma, float fade) {
         rgb[2] *= FRONT_BLUE;
         scale(rgb, luma / luma(rgb));
 
         float highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
         float lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
-        float vivid = ((highest - lowest) / highest - MUTED_UP_TO) / (VIVID_FROM - MUTED_UP_TO);
-        float saturation = FRONT_SATURATION + (FRONT_VIVID_SATURATION - FRONT_SATURATION)
-                * Math.max(0, Math.min(1, vivid));
+        float vivid = Math.max(0, Math.min(1,
+                ((highest - lowest) / highest - MUTED_UP_TO) / (VIVID_FROM - MUTED_UP_TO)));
+        float saturation = FRONT_SATURATION
+                + (FRONT_VIVID_SATURATION - FRONT_SATURATION) * vivid;
+        saturation *= 1 - fade * (1 - vivid);
         float green = smooth(-0.04f, 0.04f, (rgb[1] - rgb[0]) / highest);
         float shadow = Math.max(0, 1 - luma / SHADOWS_BELOW);
         saturation *= 1 - (1 - SHADOW_SATURATION) * shadow * green;
@@ -293,11 +302,10 @@ public final class VcamPlus {
         for (int i = 0; i < 3; i++) rgb[i] = luma + saturation * (rgb[i] - luma);
     }
 
-    // Dark and middle tones raised by the gamma, black and the highlights left as they are
-    private static float lift(float gamma, float luma) {
-        float weight = smooth(0, LIFT_FULL_FROM, luma)
+    // How much of a face lift applies at this brightness
+    private static float liftWeight(float luma) {
+        return smooth(LIFT_FROM, LIFT_FULL_FROM, luma)
                 * (1 - smooth(LIFT_FADES_FROM, LIFT_ENDS_AT, luma));
-        return luma + weight * ((float) Math.pow(luma, gamma) - luma);
     }
 
     // 0 up to the first value, 1 from the second, a smooth step between them

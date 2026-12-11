@@ -2,6 +2,12 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.20.0
+
+- VcamPlus ters ışık: cihazda yüz algılama ve gölge kaldırma doğrulandı (yüz parlaklığı 67'den 112'ye). Kaldırılan ciltteki kırmızılık azaltıldı, siyahların solması giderildi.
+- Düzgün ışıktaki görünüm değişmedi (cihazda Samsung ile örtüştü).
+- Bu iki düzeltme cihazda henüz doğrulanmadı.
+
 ## v1.19.0
 
 VcamPlus ön kamera, telefonda ayar denemeleri ve stok Samsung karşılaştırmasıyla:
