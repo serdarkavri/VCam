@@ -76,6 +76,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 11.3 Hız: kısa burst, erken işleme, hemen vizör (v1.16.0). Cihazda deklanşörden dosyaya: VcamPlus ön 2.6-3.2 s, arka 4.0-5.3 s; Photon ön 5.1 s, arka 5.2-6.4 s. Hedef ~1.5 s; ölçülen Photon işleme tek başına ~2.3 s (birleştirme 1.4, render 0.7), altına inmek için 11.4 gerekir
 - [ ] 11.4 Camera2 oturumu açık kalır (önizleme + RAW halka tamponu, sıfır gecikme), birleştirme kareler gelirken başlar
 - [~] 11.5 Normal (CAMERA) modda beyaz dengesi kilidi anahtarı (v1.17.0, cihaz testi bekliyor)
+- [~] 11.7 VIEWFINDER modu: vizör karelerinden (ImageAnalysis YUV, 4:3'te 4000x3000) 5 kare hizalama + hayalet elemeli birleştirme, C++ `libvcamstack`, AE/AWB kilidi (v1.21.0, cihaz testi bekliyor)
 - [~] 11.6 Yüz öncelikli parlaklık: burst isteğinde yüz algılama, gölgedeki yüz için kaldırma tablosu (v1.19.0, ön kamera; cihazda yüz algılama ve kaldırma doğrulandı. v1.20.0 kırmızılık/siyah düzeltmesi test bekliyor)
 
 ## Faz 9 ve 10: Vcam Engine ve VCam Engine+ (iptal, v1.16.0'da kaldırıldı)

@@ -8,6 +8,15 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 - Kod haritası `docs/index.md` eklendi; `CLAUDE.md` mimari bölümü güncellendi (burst yolu, `CamConfig` boyutu).
 - Çalışma kuralı: sohbet başına tek iş; biten iş commit ve push edilir, sonraki işten önce `/clear`.
 
+## v1.21.0
+
+- Yeni VIEWFINDER (Vizör) modu: fotoğraf vizörün kendi karelerinden yapılır, renk ve ton ekranda görünenle aynı kalır. Üretici fotoğraf işlemesi (HDR, aşırı keskinleştirme) devreye girmez. Ön ve arka kamerada çalışır.
+- Ardışık 5 kare hizalanıp birleştirilir. Bu, el titremesini düzeltir ve kumlanmayı azaltır. Hareket eden yerler birleştirmeye girmez, böylece hayalet iz oluşmaz.
+- Çözünürlük vizör oranına göre seçilir: 4:3'te 4000x3000, 16:9'da 3840x2160. Kamera bu boyutu vermezse en yakın küçük boyut kullanılır.
+- Çekim süresince pozlama ve beyaz dengesi kilitlenir. Ön kamera aynası mevcut "save as previewed" ayarına uyar ve piksele uygulanır, EXIF'e değil.
+- Yeni yerel kütüphane `libvcamstack`, kaynağı `app/src/main/cpp/`. Telefonda sentetik testte gürültü 6.0'dan 2.8'e indi, kaymalar tam bulundu. 12 MP'de kare başına 10 ms sürdü.
+- Cihazda henüz doğrulanmadı. Logcat etiketleri: `ViewfinderStack`, `ViewfinderStacker`.
+
 ## v1.20.0
 
 - VcamPlus ters ışık: cihazda yüz algılama ve gölge kaldırma doğrulandı (yüz parlaklığı 67'den 112'ye). Kaldırılan ciltteki kırmızılık azaltıldı, siyahların solması giderildi.

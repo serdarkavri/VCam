@@ -58,6 +58,7 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.internal.muxer.MediaMuxerImpl
 import app.grapheneos.camera.capturer.NightCapturer
+import app.grapheneos.camera.capturer.ViewfinderStacker
 import app.grapheneos.camera.capturer.useLimitedRangeHlg
 import app.grapheneos.camera.util.applySamsungFps60
 import app.grapheneos.camera.util.applySamsungPhotoTags
@@ -81,6 +82,7 @@ import com.google.zxing.BarcodeFormat
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import com.google.common.util.concurrent.ListenableFuture
 
 // note that enum constant name is used as a name of a SharedPreferences instance
 enum class CameraMode(val extensionMode: Int, val uiName: Int) {
@@ -91,6 +93,8 @@ enum class CameraMode(val extensionMode: Int, val uiName: Int) {
     NIGHT(ExtensionMode.NIGHT, R.string.night_mode),
     // PhotonCamera's photo mode: a RAW burst merged by its engine
     PHOTOFOTO(ExtensionMode.NONE, R.string.photofoto_mode),
+    // Photos stacked from viewfinder frames, colours as previewed (capturer/ViewfinderStacker)
+    VIEWFINDER(ExtensionMode.NONE, R.string.viewfinder_mode),
     HDR(ExtensionMode.HDR, R.string.hdr_mode),
     CAMERA(ExtensionMode.NONE, R.string.camera),
     VIDEO(ExtensionMode.NONE, R.string.video),
@@ -424,8 +428,11 @@ class CamConfig(private val mActivity: MainActivity) {
 
     val canTakePicture: Boolean
         get() {
-            return imageCapture != null
+            return imageCapture != null || (isViewfinderMode && iAnalyzer != null)
         }
+
+    val isViewfinderMode: Boolean
+        get() = currentMode == CameraMode.VIEWFINDER
 
     var isQRMode = false
         private set
@@ -732,11 +739,25 @@ class CamConfig(private val mActivity: MainActivity) {
         get() = !isVideoMode && !isQRMode &&
                 (currentMode.extensionMode == ExtensionMode.NONE || isPhotonBurst)
 
+    // Exposure and white balance held while viewfinder mode takes its frames
+    private var captureLock = false
+
+    // Returns the request's future, or null without a camera
+    fun setCaptureLock(locked: Boolean): ListenableFuture<Void>? {
+        captureLock = locked
+        return applyColorSettings()
+    }
+
     // Through Camera2CameraControl because CameraX asks for automatic white balance itself, and
     // only options set this way override that. They are kept per camera: set them after each bind.
-    private fun applyColorSettings() {
-        val camera = camera ?: return
+    // Each call replaces all of them, so every option set this way has to be added here.
+    private fun applyColorSettings(): ListenableFuture<Void>? {
+        val camera = camera ?: return null
         val options = CaptureRequestOptions.Builder()
+        if (captureLock) {
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
+            options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
+        }
         if (isPhotoColorAdjustable && whiteBalance != CaptureRequest.CONTROL_AWB_MODE_AUTO) {
             options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, whiteBalance)
         }
@@ -763,7 +784,8 @@ class CamConfig(private val mActivity: MainActivity) {
                 )
             }
         }
-        Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(options.build())
+        return Camera2CameraControl.from(camera.cameraControl)
+            .setCaptureRequestOptions(options.build())
     }
 
     var hdrVideo: Boolean
@@ -2048,6 +2070,8 @@ class CamConfig(private val mActivity: MainActivity) {
     // provider by the time this one stops.
     fun releaseCamera() {
         val sessionConfig = boundSessionConfig ?: return
+        // Only a bound camera takes viewfinder frames, and binding needs imageCapturer
+        mActivity.imageCapturer.cancelViewfinderShot()
         boundSessionConfig = null
         // Let go on purpose: a burst may take the camera from CameraX before it has closed it,
         // which CameraX would report as the camera lost. The next bind observes the state again.
@@ -2204,6 +2228,10 @@ class CamConfig(private val mActivity: MainActivity) {
             else -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
         }
 
+        // The photo's orientation, which the analysis stream of viewfinder mode takes over
+        val photoRotation = imageCapture?.targetRotation ?: iAnalyzer?.targetRotation ?: rotation
+        iAnalyzer = null
+
         if (isQRMode) {
             val analyzer = QRAnalyzer(mActivity)
             val strategy = ResolutionStrategy(
@@ -2231,6 +2259,36 @@ class CamConfig(private val mActivity: MainActivity) {
                 )
                 .build()
             useCasesList.add(mIAnalyzer)
+
+        } else if (isViewfinderMode) {
+            // Preview and analysis only: no ImageCapture or VideoCapture stream competes with the
+            // large analysis stream, whose frames become the photo
+            imageCapture = null
+            val stacker = mActivity.imageCapturer.viewfinderStacker
+            val target = if (aspectRatio == AspectRatio.RATIO_16_9) {
+                Size(ViewfinderStacker.TARGET_WIDTH_16_9, ViewfinderStacker.TARGET_HEIGHT_16_9)
+            } else {
+                Size(ViewfinderStacker.TARGET_WIDTH_4_3, ViewfinderStacker.TARGET_HEIGHT_4_3)
+            }
+            val analysis = ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(aspectRatioStrategy)
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                target,
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                            )
+                        )
+                        .build()
+                )
+                .setTargetRotation(photoRotation)
+                .build()
+            analysis.setAnalyzer(stacker.executor, stacker)
+            iAnalyzer = analysis
+            useCasesList.add(analysis)
 
         } else {
             if (isVideoMode) {
@@ -2522,7 +2580,14 @@ class CamConfig(private val mActivity: MainActivity) {
             )
             boundSessionConfig = sessionConfig
             whiteBalanceLock = false
+            captureLock = false
             applyColorSettings()
+            if (isViewfinderMode) {
+                Log.i(
+                    TAG, "Viewfinder mode: analysis ${iAnalyzer?.resolutionInfo?.resolution}, " +
+                            "preview ${preview?.resolutionInfo?.resolution}"
+                )
+            }
         } catch (exception: RuntimeException) {
             // A vendor extension can still fail to initialize at bind time even though the
             // pre-flight probe in isExtensionUsable() passed. When one was applied, record the
@@ -2690,6 +2755,7 @@ class CamConfig(private val mActivity: MainActivity) {
         return CameraMode.entries.filter {
             when (it) {
                 CameraMode.CAMERA, CameraMode.VIDEO -> true
+                CameraMode.VIEWFINDER -> ViewfinderStacker.isAvailable
                 CameraMode.QR_SCAN -> mActivity !is SecureMainActivity
                 CameraMode.PHOTOFOTO -> isBurstSupported(CameraSelector.LENS_FACING_BACK) ||
                         isBurstSupported(CameraSelector.LENS_FACING_FRONT)

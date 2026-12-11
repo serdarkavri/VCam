@@ -91,6 +91,7 @@
     <string name="hdr_mode">HDR</string>
     <string name="night_mode">NIGHT</string>
     <string name="photofoto_mode">PHOTOFOTO</string>
+    <string name="viewfinder_mode">VIEWFINDER</string>
     <string name="face_retouch_mode">FACE RETOUCH</string>
     <string name="auto_mode">AUTO</string>
     <string name="qr_scan_mode">QR SCAN</string>

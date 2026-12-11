@@ -40,6 +40,9 @@ class ImageCapturer(val mActivity: MainActivity) {
     private val lazyNightCapturer = lazy { NightCapturer(this) }
     private val nightCapturer by lazyNightCapturer
 
+    private val lazyViewfinderStacker = lazy { ViewfinderStacker(this) }
+    val viewfinderStacker by lazyViewfinderStacker
+
     private fun fadeCaptureButton() {
         // The shutter stops the recording a snapshot is taken from, so it stays live for one
         if (mActivity.videoCapturer.isRecording) return
@@ -91,9 +94,10 @@ class ImageCapturer(val mActivity: MainActivity) {
 
         val imageMetadata = ImageCapture.Metadata()
         // PhotonCamera mirrors front camera photos itself, as its preview shows them; flipping
-        // those again would undo it
+        // those again would undo it. Viewfinder mode mirrors the pixels, not the EXIF.
         imageMetadata.isReversedHorizontal = camConfig.lensFacing == CameraSelector.LENS_FACING_FRONT
                 && camConfig.saveImageAsPreviewed != camConfig.isPhotonBurst
+                && !camConfig.isViewfinderMode
 
         if (camConfig.requireLocation) {
             val location = (mActivity.applicationContext as App).getLocation()
@@ -106,12 +110,13 @@ class ImageCapturer(val mActivity: MainActivity) {
 
         val preview = mActivity.imagePreview
 
-        val imageCapture = camConfig.imageCapture!!
+        // Viewfinder mode binds no ImageCapture
+        val imageCapture = camConfig.imageCapture
 
         val imageSaver = ImageSaver(
             this,
             mActivity.applicationContext,
-            imageCapture.jpegQuality,
+            imageCapture?.jpegQuality ?: ViewfinderStacker.JPEG_QUALITY,
             camConfig.storageLocation,
             imageFileFormat,
             imageMetadata,
@@ -123,10 +128,10 @@ class ImageCapturer(val mActivity: MainActivity) {
         currentImageSaver = imageSaver
 
         fadeCaptureButton()
-        if (camConfig.isPhotonBurst) {
-            nightCapturer.capture(imageCapture, imageSaver)
-        } else {
-            imageCapture.takePicture(ImageSaver.imageCaptureCallbackExecutor, imageSaver)
+        when {
+            camConfig.isViewfinderMode -> viewfinderStacker.capture(imageSaver)
+            camConfig.isPhotonBurst -> nightCapturer.capture(imageCapture!!, imageSaver)
+            else -> imageCapture!!.takePicture(ImageSaver.imageCaptureCallbackExecutor, imageSaver)
         }
     }
 
@@ -135,9 +140,17 @@ class ImageCapturer(val mActivity: MainActivity) {
             currentImageSaver?.cancelCaptureRequest()
             // A night burst holds the camera itself and has to let go of it now
             if (lazyNightCapturer.isInitialized()) nightCapturer.cancel()
+            if (lazyViewfinderStacker.isInitialized()) viewfinderStacker.cancel()
 
             unfadeCaptureButton()
             currentImageSaver = null
+        }
+    }
+
+    // The camera is going away while viewfinder frames are still being taken
+    fun cancelViewfinderShot() {
+        if (lazyViewfinderStacker.isInitialized() && viewfinderStacker.isBusy) {
+            cancelPendingCaptureRequest()
         }
     }
 
