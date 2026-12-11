@@ -2,6 +2,12 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## Yayınlanmamış
+
+- Geliştirme ortamı: proje skill'leri `.claude/skills/` altında repoya eklendi; `CLAUDE.md` bunları yalnızca gerektiğinde yüklemeyi söylüyor. Uygulama değişmedi.
+- Kod haritası `docs/index.md` eklendi; `CLAUDE.md` mimari bölümü güncellendi (burst yolu, `CamConfig` boyutu).
+- Çalışma kuralı: sohbet başına tek iş; biten iş commit ve push edilir, sonraki işten önce `/clear`.
+
 ## v1.20.0
 
 - VcamPlus ters ışık: cihazda yüz algılama ve gölge kaldırma doğrulandı (yüz parlaklığı 67'den 112'ye). Kaldırılan ciltteki kırmızılık azaltıldı, siyahların solması giderildi.

@@ -11,6 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Reply in caveman mode, every message, until the user says "stop caveman". Reply in Turkish; keep code, commands, paths and errors exact.
 - Keep tokens low: read only the files a task needs, no unrequested summaries.
 - Every change goes into `CHANGELOG.md`. Update `ROADMAP.md` status and `MEMORY.md` state when a step finishes.
+- One feature or fix per conversation. When it is finished, commit it and push to GitHub, then tell the user to run `/clear` before the next one.
 
 ## Project
 
@@ -35,6 +36,8 @@ Vcam: fork of GrapheneOS Camera (CameraX), owner's repo `serdarkavri/VCam`. Targ
 
 ## Architecture
 
+Code map: `docs/index.md`. Read it before searching the code.
+
 **Activities all derive from `MainActivity`** (`ui/activities/MainActivity.kt`, ~2100 lines, owns the UI and capture buttons). Manifest intent filters pick the variant:
 - `MainActivity` / `CameraLauncher` alias: launcher + `STILL_IMAGE_CAMERA`.
 - `SecureMainActivity`: `STILL_IMAGE_CAMERA_SECURE` (over lockscreen). Keeps captures in memory (`capturedItems`) and swaps `SharedPreferences` for `EphemeralSharedPrefs` (`util/SharedPrefs.kt`), so nothing persists. Auto-finishes on sleep.
@@ -42,9 +45,9 @@ Vcam: fork of GrapheneOS Camera (CameraX), owner's repo `serdarkavri/VCam`. Targ
 - `CaptureActivity` (`IMAGE_CAPTURE`) → `SecureCaptureActivity`, `VideoCaptureActivity` (`VIDEO_CAPTURE`): intent-driven capture for other apps, with a confirm screen and a result URI.
 - Secure variants use `MoreSettingsSecure`; others use `MoreSettings`.
 
-**`CamConfig`** (~2400 lines) is the core. One instance per `MainActivity`. It holds all settings (`SettingValues.Key`/`Default`, persisted via SharedPreferences), `CameraMode` (QR_SCAN, AUTO, FACE_RETOUCH, PORTRAIT, NIGHT, HDR, CAMERA, VIDEO; each carries a CameraX `ExtensionMode`), camera selection (front/rear and lens probing), and the CameraX lifecycle: `ProcessCameraProvider`, `Preview`, use-case binding, camera state observer, and recovery when another app takes or returns the camera (`CameraManager.AvailabilityCallback`). Changing camera behaviour almost always means editing this file.
+**`CamConfig`** (~3000 lines) is the core. One instance per `MainActivity`. It holds all settings (`SettingValues.Key`/`Default`, persisted via SharedPreferences), `CameraMode` (QR_SCAN, AUTO, FACE_RETOUCH, PORTRAIT, NIGHT, HDR, CAMERA, VIDEO; each carries a CameraX `ExtensionMode`), camera selection (front/rear and lens probing), and the CameraX lifecycle: `ProcessCameraProvider`, `Preview`, use-case binding, camera state observer, and recovery when another app takes or returns the camera (`CameraManager.AvailabilityCallback`). Changing camera behaviour almost always means editing this file.
 
-**Capture pipeline** (`capturer/`): `ImageCapturer` → `ImageSaver` (JPEG post-processing, crop, EXIF, writes to MediaStore/SAF/foreign output URI) and `VideoCapturer` (recording, pending-file cleanup via `deleteStalePendingRecordings`, called from `App.onCreate`). `ImageSaver` reaches the private `ImageUtil#cropJpegByteArray` by reflection; the R8 keep rule in `app/proguard-rules.pro` is required, so keep both in sync.
+**Capture pipeline** (`capturer/`): `ImageCapturer` → `ImageSaver` (JPEG post-processing, crop, EXIF, writes to MediaStore/SAF/foreign output URI) and `VideoCapturer` (recording, pending-file cleanup via `deleteStalePendingRecordings`, called from `App.onCreate`). `ImageSaver` reaches the private `ImageUtil#cropJpegByteArray` by reflection; the R8 keep rule in `app/proguard-rules.pro` is required, so keep both in sync. Night and PhotoFoto take a separate burst path: `NightCapturer` → `NightBurst` (Camera2 RAW) → `PhotonEngine` / `VcamPlus` in `:photon-core` → `ImageSaver`.
 
 **Captured media** (`CapturedItems.kt`): `CapturedItem` is a parcelable `(type, dateString, uri)`. File names are `IMG_`/`VID_` plus timestamp. The name is the last record of capture time once EXIF is stripped, so changes to the name format break timestamp recovery. Output may go to MediaStore or a user-chosen SAF tree, and both paths must stay working.
 
@@ -57,3 +60,13 @@ Other packages: `ui/` (settings dialog, bottom tab layout, gallery `InAppGallery
 ## Testing notes
 
 Instrumented tests share helpers in `app/src/androidTest/java/app/grapheneos/camera/`: `launchCaptureSession`, `awaitShutterReady`, `awaitConfirmScreen` (`CaptureSessions.kt`), `waitUntil` (`WaitUntil.kt`), `ScreenAwakeRule`, plus fixtures for JPEGs, recordings and stalled MediaProvider/mediaserver. Tests are timing-sensitive; use `waitUntil` instead of sleeps.
+
+## Skills (load on demand)
+
+Do not `@` import skill files here: it costs about 18k tokens in every session. Load only the skill the task needs. If a skill conflicts with this file or `AGENTS.md`, this file and `AGENTS.md` win.
+
+- `android-camerax`: CameraX work.
+- `samsung-oneui-camera`: Samsung HAL, vendor tags, lenses.
+- `photoncamera-dev`: the `photon/` submodule. Read its `app/src/...` paths as `photon/app/src/...`.
+- `goscamera`: GrapheneOS Camera base. The `applicationId` here is `com.vcam.app`.
+- REA (shipped APKs and binaries, not this repo's source): read `~/.agents/skills/reverse-engineer-anything/SKILL.md`.
