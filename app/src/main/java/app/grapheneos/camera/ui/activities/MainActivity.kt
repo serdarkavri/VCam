@@ -1286,7 +1286,8 @@ open class MainActivity : AppCompatActivity(),
             // holds the main thread for half a second, so a transition left to the stream state
             // would only reach the screen after the wait it is there to explain. Guarded on the
             // mode really changing, since nothing would rebind to take it back down again.
-            if (mode != camConfig.currentMode) {
+            // A switch inside the bound session (seamless switching) keeps the stream running
+            if (mode != camConfig.currentMode && !camConfig.canSwitchInSession(mode)) {
                 showPreviewTransition()
             }
 

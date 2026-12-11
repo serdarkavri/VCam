@@ -2,6 +2,13 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.28.0
+
+CameraX 1.7 özellikleri: kesintisiz foto/video geçişi, düşük ışık artırma, ön kamera ekran flaşı, RAW (DNG) kaydı, ağır çekim video.
+
+- Kesintisiz foto/video geçişi (0.6): ayar panelinde "Seamless photo/video switch" anahtarı (varsayılan kapalı). Açıkken CAMERA ve VIDEO modunda Preview, ImageCapture ve VideoCapture tek oturumda bağlanır; iki mod arasında geçiş kamerayı yeniden bağlamaz, vizör donmaz ve bulanık geçiş çıkmaz. Fotoğraf video oturumunun ayarlarıyla çekilir: oran 16:9 (anahtar dokunuşla açılınca foto oranı 16:9'a geçer), Ultra HDR ve Samsung foto tag'leri kapalı, çözünürlük HAL'in video akışıyla birlikte verdiği kadar, EIS açıksa vizör kırpılı. Bağlamadan önce `isSessionConfigSupported` sorulur (mevcut video içi fotoğraf yoklaması). Kamera üçünü birlikte bağlayamazsa ya da bağlama `IllegalArgumentException` verirse her mod eskisi gibi ayrı bağlanır. Foto oranı 4:3 yapılınca da eski yol. Log `CamConfig`: "Photo and video bound together", "Switched to ... without rebinding".
+- Cihazda doğrulanmadı.
+
 ## v1.27.1
 
 VcamPlus kameranın renk matrisini gerçekten kullanır: matris burst öncesi ısınma karesinden alınır (11.2, 12.6).

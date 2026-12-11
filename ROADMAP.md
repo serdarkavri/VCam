@@ -9,7 +9,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [x] 0.4 CI: derleme + imzalı release APK, tag ile GitHub Releases, notlar `CHANGELOG.md`'den
 - [x] 0.5 İlk sürüm `v1.0.0` yayını, S25 Ultra'ya kurulum testi
 
-- [ ] 0.6 Foto↔Video geçişinde rebind'i kaldır (üç use case birlikte bağlı, `isSessionConfigSupported` ile doğrula, olmazsa eski yola düş). Neden: S25 Ultra'da geçişte vizör donup bulanıklaşıyor.
+- [~] 0.6 Foto↔Video geçişinde rebind'i kaldır (üç use case birlikte bağlı, `isSessionConfigSupported` ile doğrula, olmazsa eski yola düş). Neden: S25 Ultra'da geçişte vizör donup bulanıklaşıyor. v1.28.0: ayar panelinde "Seamless photo/video switch" anahtarı (16:9 foto, video oturumu ayarları), cihaz testi bekliyor.
 
 ## Faz 1: Ultra HDR fotoğraf
 - [x] 1.1 Desteği sorgula: `ImageCaptureCapabilities` çıktı biçimleri, API 34+

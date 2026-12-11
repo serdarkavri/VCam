@@ -77,6 +77,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var includeAudioToggle: MaterialSwitch
     var enableEISToggle: MaterialSwitch
     var ultraHdrToggle: MaterialSwitch
+    var seamlessSwitchToggle: MaterialSwitch
     var naturalProcessingToggle: MaterialSwitch
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
@@ -96,6 +97,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var includeAudioSetting: View
     private var enableEISSetting: View
     private var ultraHdrSetting: View
+    private var seamlessSwitchSetting: View
     private var whiteBalanceSetting: View
     private var whiteBalanceLockSetting: View
     private var naturalProcessingSetting: View
@@ -352,6 +354,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         includeAudioSetting = binding.includeAudioSetting
         enableEISSetting = binding.enableEisSetting
         ultraHdrSetting = binding.ultraHdrSetting
+        seamlessSwitchSetting = binding.seamlessSetting
         whiteBalanceSetting = binding.whiteBalanceSetting
         whiteBalanceLockSetting = binding.whiteBalanceLockSetting
         naturalProcessingSetting = binding.naturalProcessingSetting
@@ -450,6 +453,26 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.ultraHdrSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             ultraHdrToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        seamlessSwitchToggle = binding.seamlessSwitch
+        seamlessSwitchToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.seamlessSwitch = isChecked
+            // Video is 16:9, so a shared session needs 16:9 photos. Only on a tap: loading the
+            // stored setting must not change the aspect ratio.
+            if (isChecked && isShowing &&
+                camConfig.photoAspectRatio != AspectRatio.RATIO_16_9
+            ) {
+                camConfig.aspectRatio = AspectRatio.RATIO_16_9
+                if (!camConfig.isVideoMode) updateAspectRatioToggle(true)
+                mActivity.showMessage(R.string.seamless_switch_16_9)
+            }
+            camConfig.startCamera(true)
+        }
+        binding.seamlessSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            seamlessSwitchToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -665,6 +688,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             } else {
                 View.GONE
             }
+
+        seamlessSwitchSetting.visibility =
+            if (camConfig.isSeamlessSwitchOffered) View.VISIBLE else View.GONE
 
         whiteBalanceSetting.visibility =
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE

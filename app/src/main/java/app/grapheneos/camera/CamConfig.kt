@@ -133,6 +133,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val SAM_ENGINE = "sam_engine"
             const val SAMSUNG_TAGS = "samsung_tags"
+            const val SEAMLESS_SWITCH = "seamless_switch"
             const val PHOTON_ENGINE = "photon_engine"
             const val VCAM_PLUS = "vcam_plus_engine"
             const val HDR_VIDEO = "hdr_video"
@@ -194,6 +195,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val VCAM_WHITE_BALANCE = false
             const val SAM_ENGINE = false
             const val SAMSUNG_TAGS = false
+            const val SEAMLESS_SWITCH = false
             const val PHOTON_ENGINE = true
             const val VCAM_PLUS = false
 
@@ -629,6 +631,49 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.enableEISToggle.isChecked = value
         }
+
+    // Photo and video bound together, so switching between them needs no rebind (see
+    // wantsCombinedSession). Off by default: the photo then shares the video session.
+    var seamlessSwitch: Boolean
+        get() {
+            return mActivity.settingsDialog.seamlessSwitchToggle.isChecked
+        }
+        set(value) {
+            commonPref.edit {
+                putBoolean(SettingValues.Key.SEAMLESS_SWITCH, value)
+            }
+
+            mActivity.settingsDialog.seamlessSwitchToggle.isChecked = value
+        }
+
+    // The photo aspect ratio the user picked, whatever mode is current
+    val photoAspectRatio: Int
+        get() = commonPref.getInt(
+            SettingValues.Key.ASPECT_RATIO,
+            SettingValues.Default.ASPECT_RATIO
+        )
+
+    // Whether the latest bind serves the photo and the video mode at once
+    private var combinedSession = false
+
+    private fun isCombinable(mode: CameraMode) =
+        mode == CameraMode.CAMERA || mode == CameraMode.VIDEO
+
+    // One session for both modes: Preview, ImageCapture and VideoCapture, all set up as the video
+    // mode sets them up. Video is always 16:9, so the photo has to be as well.
+    private val wantsCombinedSession: Boolean
+        get() = seamlessSwitch && isSeamlessSwitchOffered &&
+                photoAspectRatio == AspectRatio.RATIO_16_9
+
+    // Photo or video mode, in an activity that offers both
+    val isSeamlessSwitchOffered: Boolean
+        get() = isCombinable(currentMode) && mActivity.shouldShowCameraModeTabs() &&
+                !mActivity.requiresVideoModeOnly
+
+    // Whether switching to mode keeps the bound session (see switchModeInSession)
+    fun canSwitchInSession(mode: CameraMode): Boolean =
+        combinedSession && camera != null && isCombinable(currentMode) && isCombinable(mode) &&
+                seamlessSwitch && photoAspectRatio == AspectRatio.RATIO_16_9
 
     var ultraHdr: Boolean
         get() {
@@ -1405,6 +1450,11 @@ class CamConfig(private val mActivity: MainActivity) {
             SettingValues.Default.ULTRA_HDR
         )
 
+        seamlessSwitch = commonPref.getBoolean(
+            SettingValues.Key.SEAMLESS_SWITCH,
+            SettingValues.Default.SEAMLESS_SWITCH
+        )
+
         hdrVideo = commonPref.getBoolean(
             SettingValues.Key.HDR_VIDEO,
             SettingValues.Default.HDR_VIDEO
@@ -1943,9 +1993,11 @@ class CamConfig(private val mActivity: MainActivity) {
     private var visibleCameraIds = ""
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun CameraSelector.Builder.preferSamsungVideoCamera(): CameraSelector.Builder {
+    private fun CameraSelector.Builder.preferSamsungVideoCamera(
+        videoSession: Boolean
+    ): CameraSelector.Builder {
         samsungVideoCameraId = null
-        if (!isVideoMode || !fps60 || !samsungTags || vendorFpsFailed) return this
+        if (!videoSession || !fps60 || !samsungTags || vendorFpsFailed) return this
 
         // The ProVisual logical camera first, then the main physical lens (rear) or the wide front
         // sensor (front), in that order of preference.
@@ -2100,6 +2152,7 @@ class CamConfig(private val mActivity: MainActivity) {
         // Only a bound camera takes viewfinder frames, and binding needs imageCapturer
         mActivity.imageCapturer.cancelViewfinderShot()
         boundSessionConfig = null
+        combinedSession = false
         // Let go on purpose: a burst may take the camera from CameraX before it has closed it,
         // which CameraX would report as the camera lost. The next bind observes the state again.
         cameraStateSource?.removeObserver(cameraStateObserver)
@@ -2110,7 +2163,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
     // Start the camera with latest hard configuration
     @SuppressLint("RestrictedApi")
-    fun startCamera(forced: Boolean = false) {
+    fun startCamera(forced: Boolean = false, allowCombined: Boolean = true) {
         if ((!forced && camera != null) || cameraProvider == null) return
 
         // CameraX retries the open until the camera service is back
@@ -2150,9 +2203,15 @@ class CamConfig(private val mActivity: MainActivity) {
         }
 
 
+        // Photo and video in one session (seamlessSwitch). Every use case is then built as the
+        // video mode builds it, whichever of the two modes is current.
+        val combined = allowCombined && wantsCombinedSession
+        val videoSession = isVideoMode || combined
+        combinedSession = false
+
         cameraSelector = CameraSelector.Builder()
             .requireLensFacing(lensFacing)
-            .preferSamsungVideoCamera()
+            .preferSamsungVideoCamera(videoSession)
             .build()
 
         val builder = ImageCapture.Builder()
@@ -2230,13 +2289,13 @@ class CamConfig(private val mActivity: MainActivity) {
         // supports no stabilization at all has nothing to negotiate: it takes the plain fallback
         // path directly, which produces the identical output without a needless feature-group
         // round.
-        val usesFeatureGroup = isVideoMode && enableEIS && canApplyVideoStabilization()
+        val usesFeatureGroup = videoSession && enableEIS && canApplyVideoStabilization()
         // 10-bit HLG recording. Inside a feature group it is requested as a feature below; outside
         // one the plain dynamic range setters apply, which are legal exactly because no group is
         // in use.
         // The Samsung HAL refuses 4K at 60 fps together with 10-bit HDR, so 60 fps wins.
-        val useFps60 = isVideoMode && fps60 && isFps60Supported()
-        val useHdr = isVideoMode && hdrVideo && !useFps60 && isHdrVideoSupported()
+        val useFps60 = videoSession && fps60 && isFps60Supported()
+        val useHdr = videoSession && hdrVideo && !useFps60 && isHdrVideoSupported()
 
         // 60 fps follows the same split: a feature inside a group, the plain target frame rate
         // setter (legal only when no group is in use) outside one. When the Samsung vendor tags
@@ -2311,10 +2370,10 @@ class CamConfig(private val mActivity: MainActivity) {
             useCasesList.add(analysis)
 
         } else {
-            if (isVideoMode) {
+            if (videoSession) {
 
                 mActivity.micOffIcon.visibility = when {
-                    includeAudio -> View.GONE
+                    !isVideoMode || includeAudio -> View.GONE
                     else -> View.VISIBLE
                 }
 
@@ -2410,12 +2469,12 @@ class CamConfig(private val mActivity: MainActivity) {
                         it.setFlashMode(ImageCapture.FLASH_MODE_OFF)
                         Camera2Interop.Extender(it)
                             .setSessionCaptureCallback(NightCapturer.lastResult)
-                    } else if (!isVideoMode && ultraHdr && isUltraHdrSupported()) {
+                    } else if (!videoSession && ultraHdr && isUltraHdrSupported()) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                     }
 
                     // A vendor extension runs its own pipeline
-                    if (!isVideoMode && !isPhotonBurst && appliedExtension == null &&
+                    if (!videoSession && !isPhotonBurst && appliedExtension == null &&
                         samsungTags && !samsungPhotoTagsFailed
                     ) {
                         val info = try {
@@ -2513,7 +2572,7 @@ class CamConfig(private val mActivity: MainActivity) {
         // answer it, so the verdict is cached (snapshotDropReason) and every entry into video mode
         // after the first is free.
         val snapshotUseCase = imageCapture
-        if (isVideoMode && snapshotUseCase != null) {
+        if (videoSession && snapshotUseCase != null) {
             val probeKey = SnapshotProbeKey(
                 lensFacing, videoQuality, usesFeatureGroup, captureMode, selectHighestResolution,
                 useHdr, useFps60 && !vendorFpsActive
@@ -2571,6 +2630,12 @@ class CamConfig(private val mActivity: MainActivity) {
             }
 
             val dropReason = snapshotDropReason[probeKey]
+            if (dropReason != null && combined) {
+                // Photo and video can't share this session: each mode binds its own
+                Log.i(TAG, "$dropReason; switching modes by rebinding")
+                startCamera(true, allowCombined = false)
+                return
+            }
             if (dropReason != null) {
                 Log.i(TAG, "$dropReason; disabling snapshots while recording")
                 useCasesList.remove(snapshotUseCase)
@@ -2599,6 +2664,8 @@ class CamConfig(private val mActivity: MainActivity) {
                 sessionConfig
             )
             boundSessionConfig = sessionConfig
+            combinedSession = combined
+            if (combined) Log.i(TAG, "Photo and video bound together")
             whiteBalanceLock = false
             captureLock = false
             applyColorSettings()
@@ -2625,6 +2692,11 @@ class CamConfig(private val mActivity: MainActivity) {
                 // No extension in play: an IllegalArgumentException is a plain unsupported
                 // configuration (reported and swallowed); anything else is a real bug that must
                 // stay visible.
+                if (exception is IllegalArgumentException && combined) {
+                    Log.e(TAG, "Photo and video failed to bind together", exception)
+                    startCamera(true, allowCombined = false)
+                    return
+                }
                 if (exception is IllegalArgumentException) {
                     Log.e(TAG, "Failed to bind use cases", exception)
                     mActivity.showMessage(mActivity.getString(R.string.bind_failure))
@@ -2931,6 +3003,8 @@ class CamConfig(private val mActivity: MainActivity) {
             return
         }
 
+        val inSession = canSwitchInSession(mode)
+
         currentMode = mode
 
         mActivity.cancelFocusTimer()
@@ -2982,7 +3056,11 @@ class CamConfig(private val mActivity: MainActivity) {
 
         mActivity.updateSelfTimerBadge()
 
-        startCamera(true)
+        if (inSession) {
+            switchModeInSession()
+        } else {
+            startCamera(true)
+        }
 
         // A mode can change with no touch involved, so the strip follows the camera and not the
         // other way round - currentMode, because an extension that fails to bind falls back to
@@ -2993,6 +3071,32 @@ class CamConfig(private val mActivity: MainActivity) {
                 mActivity.tabLayout.goToTab(tab)
             }
         }
+    }
+
+    // Photo and video are both bound (combinedSession): the mode changes around the running
+    // session. What startCamera() and the first frame of a new stream would set per mode is set
+    // here instead.
+    private fun switchModeInSession() {
+        mActivity.imageCapturer.cancelPendingCaptureRequest()
+        mActivity.exposureBar.hidePanel()
+        modePref = mActivity.getSharedPreferences(currentMode.name, Context.MODE_PRIVATE)
+
+        mActivity.micOffIcon.visibility =
+            if (isVideoMode && !includeAudio) View.VISIBLE else View.GONE
+
+        whiteBalanceLock = false
+        captureLock = false
+        applyColorSettings()
+        // Normally run once the new stream starts, which does not happen here
+        reloadSettings()
+
+        mActivity.forceUpdateOrientationSensor()
+        if (isInPhotoMode) {
+            mActivity.sensorNotifier?.forceUpdateGyro()
+        } else {
+            mActivity.gCircleFrame.visibility = View.GONE
+        }
+        Log.i(TAG, "Switched to $currentMode without rebinding")
     }
 
     fun showMoreOptionsForQR() {
