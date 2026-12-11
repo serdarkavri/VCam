@@ -129,10 +129,12 @@ public final class PhotonEngine {
         final boolean vcamPlus;
         // The viewfinder at the shutter press: a VcamPlus photo takes on its colour. May be null.
         final Bitmap viewfinder;
+        // Sam Engine: the camera side's tone curve, after the viewfinder's colour
+        final boolean samTone;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
                      int rotationDegrees, Style style, List<Frame> frames, CaptureRequest request,
-                     boolean vcamPlus, Bitmap viewfinder) {
+                     boolean vcamPlus, Bitmap viewfinder, boolean samTone) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
@@ -142,24 +144,44 @@ public final class PhotonEngine {
             this.request = request;
             this.vcamPlus = vcamPlus;
             this.viewfinder = viewfinder;
+            this.samTone = samTone;
         }
     }
 
     // The viewfinder the photo being processed takes its colour from. PROCESSING_LOCK only.
     private static Bitmap viewfinderOfShot;
+    // Sam Engine's tone curve for the photo being processed, or null. PROCESSING_LOCK only.
+    private static SamTone toneOfShot;
 
     /**
      * Called by HDRX (patched in by PatchPhotonSources) with the rendered photo, right before it
-     * is encoded. A failure here only costs the photo the viewfinder's colour.
+     * is encoded: the viewfinder's colour first, then Sam Engine's tone. A failure here only
+     * costs the photo that step.
      */
     public static void beforeEncode(NativeFrame rendered) {
         Bitmap viewfinder = viewfinderOfShot;
-        if (viewfinder == null) return;
+        SamTone tone = toneOfShot;
+        if (viewfinder == null && tone == null) return;
+        ByteBuffer pixels;
         try {
-            ViewfinderColour.match(rendered.basePixels(), rendered.width(), rendered.height(),
-                    viewfinder);
+            pixels = rendered.basePixels();
         } catch (RuntimeException e) {
-            Log.w(TAG, "photo kept its own colour", e);
+            Log.w(TAG, "rendered pixels unavailable, photo kept as rendered", e);
+            return;
+        }
+        if (viewfinder != null) {
+            try {
+                ViewfinderColour.match(pixels, rendered.width(), rendered.height(), viewfinder);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "photo kept its own colour", e);
+            }
+        }
+        if (tone != null) {
+            try {
+                tone.apply(pixels, rendered.width(), rendered.height());
+            } catch (RuntimeException e) {
+                Log.w(TAG, "photo kept its own tone", e);
+            }
         }
     }
 
@@ -501,6 +523,7 @@ public final class PhotonEngine {
             }
             VcamPlus.select(context, look);
             viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
+            toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
             HashMap<Long, Double> exposures = new HashMap<>();
@@ -517,6 +540,7 @@ public final class PhotonEngine {
                         burst.request != null ? burst.request : burst.result.getRequest(), outcome);
             } finally {
                 viewfinderOfShot = null;
+                toneOfShot = null;
                 for (ImageFrame frame : frames) {
                     if (frame.buffer != null) frame.close();
                 }

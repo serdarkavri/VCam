@@ -59,6 +59,7 @@
     <string name="photofoto_hdr">Enhanced dynamic range</string>
     <string name="photon_low_latency">Low latency</string>
     <string name="vcam_white_balance">Vcam white balance</string>
+    <string name="sam_engine">Sam Engine</string>
     <string name="samsung_tags">Samsung tags</string>
     <string name="samsung_tags_photo">Samsung tags on: %1$s</string>
     <string name="samsung_tags_none">This camera lists no Samsung tags</string>

@@ -2,7 +2,15 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
-## Yayınlanmamış
+## v1.25.0
+
+Sam Engine'in ilk uygulama adımı (12.3) ve EXIF'in her fotoğrafta kalması.
+
+- Sam Engine 12.3: ayarlar panelinde "Sam Engine" anahtarı (varsayılan kapalı). Yalnız VcamPlus motoru açıkken Gece ve PhotoFoto'da görünür. Açıkken VcamPlus fotoğrafı, JPEG'e kodlanmadan hemen önce, vizör rengi eşlemesinden sonra, kamera tarafının ton eğrisinden geçer (`photon-core/.../SamTone.java`, `PhotonEngine.beforeEncode`). Eğriler `samfit fit` ölçümünden: Vcam parlaklığı (Y) karşılığında Samsung parlaklığı. Ön kamerada gölge koyu, parlak alan açık. Arka kamerada orta ton ve parlak alan açık. Ölçülen noktalar siyahtan beyaza tekdüze bir kübikle birleşir; eğride kırık yok. samfit'in modeli gibi üç kanal aynı kazançla çarpılır: parlaklık değişir, renk tonu kalır. Beyaz dengesi ve renk matrisi yok (12.2: matris katkısız, beyaz dengesi sahneye bağlı, 12.4).
+- Eğriler yalnız sıcak lamba sahnelerinden (ön 4, arka 2). Gün ışığında ve loşta doğru olup olmadığı bilinmiyor.
+- EXIF Software alanı: anahtar açıkken "VcamPlus Sam 1" (sondaki sayı eğri sürümü, `SamTone.VERSION`), kapalıyken "VcamPlus".
+- Log etiketi `SamTone`: taraf, eğri sürümü, süre.
+- Cihazda doğrulanmadı. Doğrulama: aynı sahne Samsung Kamera ile ve anahtar açık Vcam ile çekilir, `samfit` ton ve ΔE'ye bakılır (`docs/sam-engine.md`).
 
 - "Remove EXIF data after capture" ayarı kaldırıldı. Fotoğraflar EXIF'i hep taşır: çekim zamanı ve saat dilimi, kamera, pozlama, ISO, lens, Photon/VcamPlus motor bilgisi ve "Software" alanı. Sam Engine ölçümü (12.4) pozlama bilgisine ihtiyaç duyuyor. Konum etiketi ayrı ayar olarak kalır. Başka uygulama için çekimde (`IMAGE_CAPTURE`) fotoğraf eskisi gibi EXIF'siz döner. Ultra HDR'de EXIF yazımı gain map'i bozarsa kameranın kendi baytları kaydedilir. Ayarı açık çekilmiş eski fotoğraflarda galeri tarihi yine dosya sisteminden okur.
 

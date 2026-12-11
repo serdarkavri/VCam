@@ -131,6 +131,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PHOTOFOTO_HDR = "photofoto_hdr"
             const val PHOTON_LOW_LATENCY = "photon_low_latency"
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
+            const val SAM_ENGINE = "sam_engine"
             const val SAMSUNG_TAGS = "samsung_tags"
             const val PHOTON_ENGINE = "photon_engine"
             const val VCAM_PLUS = "vcam_plus_engine"
@@ -191,6 +192,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PHOTOFOTO_HDR = false
             const val PHOTON_LOW_LATENCY = false
             const val VCAM_WHITE_BALANCE = false
+            const val SAM_ENGINE = false
             const val SAMSUNG_TAGS = false
             const val PHOTON_ENGINE = true
             const val VCAM_PLUS = false
@@ -718,6 +720,19 @@ class CamConfig(private val mActivity: MainActivity) {
             editor.apply()
 
             mActivity.settingsDialog.vcamWhiteBalanceToggle.isChecked = value
+        }
+
+    // VcamPlus photos take the Samsung camera's tone (Sam Engine, com.vcam.photon.SamTone)
+    var samEngine: Boolean
+        get() {
+            return mActivity.settingsDialog.samEngineToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.SAM_ENGINE, value)
+            editor.apply()
+
+            mActivity.settingsDialog.samEngineToggle.isChecked = value
         }
 
     // Night and PhotoFoto bursts take the camera from CameraX at once and meter less
@@ -1265,6 +1280,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.SAM_ENGINE)) {
+            editor.putBoolean(
+                SettingValues.Key.SAM_ENGINE,
+                SettingValues.Default.SAM_ENGINE
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.PHOTON_LOW_LATENCY)) {
             editor.putBoolean(
                 SettingValues.Key.PHOTON_LOW_LATENCY,
@@ -1366,6 +1388,11 @@ class CamConfig(private val mActivity: MainActivity) {
         vcamWhiteBalance = commonPref.getBoolean(
             SettingValues.Key.VCAM_WHITE_BALANCE,
             SettingValues.Default.VCAM_WHITE_BALANCE
+        )
+
+        samEngine = commonPref.getBoolean(
+            SettingValues.Key.SAM_ENGINE,
+            SettingValues.Default.SAM_ENGINE
         )
 
         photonLowLatency = commonPref.getBoolean(

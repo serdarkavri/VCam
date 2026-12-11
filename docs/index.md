@@ -26,6 +26,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 | Burst exposure and timing | `NightCapturer.kt`, `NightBurst.kt`, `BurstEngine.kt`, `PhotonEngine.plan`, `VcamPlus.plan` |
 | VcamPlus colour | `VcamPlus.frontColour`, `writeLook`, `tone`; bump `LOOK_VERSION` when constants change |
 | VcamPlus face brightness | `VcamPlus.faceLift`, `liftWeight` |
+| Sam Engine tone (VcamPlus) | `photon-core/.../SamTone.java` (curves, bump `VERSION`), `PhotonEngine.beforeEncode`, `CamConfig.samEngine` |
 | White balance, natural processing | `CamConfig.applyColorSettings`; burst: `NightBurst.whiteBalanceRequest`, `PhotonEngine.neutralPoint` |
 | New setting | key and default in `CamConfig.SettingValues`, load in `loadSettings`; panel: `res/layout/settings.xml` + `ui/SettingsDialog.kt` (`showOnlyRelevantSettings`); full page: `res/layout/more_settings.xml` + `MoreSettings.kt` |
 | Lens and zoom | `CamConfig.toggleCameraSelector`, `ui/seekbar/ZoomBar.kt`, `util/CameraControl.kt`; burst: `NightCapturer.pickLens` |
@@ -37,7 +38,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 | Storage | `CapturedItems.kt`, `ImageSaver.saveToMediaStore`, `obtainOutputUri`, `VideoCapturer.saveOutput` |
 | Camera lost and returned | `CamConfig.onCameraStateChanged`, `onCameraLost`, `awaitCameraReturn` |
 
-Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `VcamPlus`, `ViewfinderStack`, `ViewfinderStacker`.
+Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `SamTone`, `VcamPlus`, `ViewfinderStack`, `ViewfinderStacker`.
 
 ## Big files: grep, do not read whole
 

@@ -22,6 +22,7 @@ import androidx.camera.core.ImageCaptureException
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
 import com.vcam.photon.PhotonEngine
+import com.vcam.photon.SamTone
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -97,6 +98,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val ownWhiteBalance: Boolean,
         // Quicker bursts and VcamPlus's colours
         val vcamPlus: Boolean,
+        // Sam Engine's tone curve on a VcamPlus photo
+        val samTone: Boolean,
     ) {
         // A low latency shot falls back to waiting for CameraX once
         var retried = false
@@ -194,6 +197,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 ownWhiteBalance = capturer.camConfig.vcamWhiteBalance &&
                         capturer.camConfig.whiteBalance == CaptureRequest.CONTROL_AWB_MODE_AUTO,
                 vcamPlus = vcamPlus,
+                samTone = vcamPlus && capturer.camConfig.samEngine,
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
@@ -412,7 +416,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
         whiteBalance: CaptureRequest?,
     ) {
         val cacheDir = File(activity.applicationContext.cacheDir, "night")
-        if (shot.vcamPlus) shot.saver.software = "VcamPlus"
+        if (shot.vcamPlus) {
+            shot.saver.software = if (shot.samTone) "VcamPlus Sam ${SamTone.VERSION}" else "VcamPlus"
+        }
         runProcessing(shot, { frames.forEach { it.release() } }) {
             check(PhotonEngine.awaitReady()) { "Vulkan pipelines are unavailable" }
 
@@ -422,7 +428,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                     shot.physicalId ?: shot.cameraId, shot.characteristics, result,
                     shot.rotationDegrees,
                     if (shot.style == BurstStyle.NIGHT) PhotonEngine.Style.NIGHT else PhotonEngine.Style.PHOTO,
-                    frames, whiteBalance, shot.vcamPlus, shot.viewfinder,
+                    frames, whiteBalance, shot.vcamPlus, shot.viewfinder, shot.samTone,
                 ),
                 File(cacheDir, "night_${System.currentTimeMillis()}"),
             )

@@ -81,6 +81,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
     var vcamWhiteBalanceToggle: MaterialSwitch
+    var samEngineToggle: MaterialSwitch
     var whiteBalanceLockToggle: MaterialSwitch
     var samsungTagsToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
@@ -101,6 +102,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var photofotoHdrSetting: View
     private var photonLowLatencySetting: View
     private var vcamWhiteBalanceSetting: View
+    private var samEngineSetting: View
     private var samsungTagsSetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
@@ -356,6 +358,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         photofotoHdrSetting = binding.photofotoHdrSetting
         photonLowLatencySetting = binding.photonLowLatencySetting
         vcamWhiteBalanceSetting = binding.vcamWhiteBalanceSetting
+        samEngineSetting = binding.samEngineSetting
         samsungTagsSetting = binding.samsungTagsSetting
 
         // Same order as R.array.white_balance_options
@@ -497,6 +500,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.vcamWhiteBalanceSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             vcamWhiteBalanceToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        samEngineToggle = binding.samEngineSwitch
+        samEngineToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.samEngine = isChecked
+        }
+        binding.samEngineSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            samEngineToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -679,6 +692,10 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         vcamWhiteBalanceSetting.visibility =
             if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
+
+        // Sam Engine's curves were measured on VcamPlus photos
+        samEngineSetting.visibility =
+            if (camConfig.isPhotonBurst && camConfig.vcamPlusEnabled) View.VISIBLE else View.GONE
 
         samsungTagsSetting.visibility =
             if (camConfig.isSamsungDevice && !camConfig.isQRMode && !camConfig.isPhotonBurst) {

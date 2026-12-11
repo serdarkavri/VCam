@@ -78,3 +78,11 @@ Bulgular:
   - Arka: 15→12, 27→19, 37→29, 53→56, 69→75, 88→95, 102→114, 118→131, 139→155, 151→167, 171→192, 184→207, 197→213, 213→229. Orta ton ve parlak alan açık.
 - Ön 175533 daha loş bir oda. Samsung orada her tonu koyu veriyor (p50 67, Vcam 84), ortak eğri bunu açıklamıyor. Samsung loş sahneyi loş bırakıyor, Photon açıyor. Ton sahnenin parlaklığına bağlı (12.4). Bunun için pozlama bilgisi gerekir, yani EXIF'i açık çekim.
 - 3B LUT bu veriyle uydurulamaz: renk çeşitliliği az, matris bile katkı vermiyor. Gün ışığı, pencere, loş ve ters ışık çiftleri eksik.
+
+## 12.3 uygulama (v1.25.0)
+
+- Ayarlar panelinde "Sam Engine" anahtarı. Yalnız VcamPlus motoruyla Gece ve PhotoFoto'da görünür. Ton eğrisi `photon-core/src/main/java/com/vcam/photon/SamTone.java`'da; `PhotonEngine.beforeEncode` onu vizör rengi eşlemesinden sonra, JPEG'den önce uygular.
+- Eğriler 12.2'deki ön ve arka eğrinin noktaları. Noktalara (0,0) ve (255,255) eklenir, tekdüze kübikle (Fritsch-Carlson) birleşir. samfit iki nokta arasını düz çizgiyle birleştirdiği için noktalar arasında küçük fark olabilir; noktalarda aynıdır.
+- Piksel başına: Y = 0.299 R + 0.587 G + 0.114 B (8 bit sRGB), kazanç = eğri(Y) / Y, üç kanal bu kazançla çarpılır, 255'te kesilir. samfit `Model::toned` ile aynı.
+- Eğri değişirse `SamTone.VERSION` artar. EXIF Software "VcamPlus Sam N" eğri sürümünü gösterir.
+- Doğrulama: çekim kuralıyla Samsung + Vcam (anahtar açık) çifti, sonra `samfit`. Beklenen: `tone` satırı köşegene yakın, ham ΔE düşer. Beyaz dengesi farkı kaldığı için ΔE 12.2 tablosundaki "+ ton" sütunundan yüksek kalabilir. Anahtar kapalı aynı sahne karşılaştırma için.
