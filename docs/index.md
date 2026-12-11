@@ -89,6 +89,7 @@ Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `SamTone`, `Vcam
 
 `app/src/main/cpp/`
 - `vstack.cpp`, `vstack.h`: frame alignment, ghost-rejecting merge, NV21 rotation and mirror. `vstack_jni.cpp`: JNI.
+- `samsung_probe.cpp`: `dlopen` + factory call for `util/SamsungLibProbe.kt` (same `libvcamstack`).
 
 `A/ui/`
 - `BottomTabLayout.kt`: mode tabs.
@@ -124,6 +125,7 @@ Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `SamTone`, `Vcam
 - `ImageDecoderUtils.kt`: `ImageResizer`.
 - `IntentUtils.kt`: parcelable extras compat.
 - `OneAtATimeStarter.kt`: blocks double activity starts.
+- `SamsungLibProbe.kt`: Samsung libraries test (13.1), loads Samsung's camera processing libraries through `cpp/samsung_probe.cpp`.
 - `PackageManagerUtils.kt`: `resolveActivity` compat.
 - `SamsungTags.kt`: Samsung and vendor camera tags.
 - `SharedPrefs.kt`: `EphemeralSharedPrefs`.

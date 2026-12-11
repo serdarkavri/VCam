@@ -755,8 +755,16 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_horizontal"
                 android:layout_marginTop="8dp"
-                android:layout_marginBottom="16dp"
                 android:text="@string/vcam_plus_self_test" />
+
+            <Button
+                android:id="@+id/samsung_lib_test"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="16dp"
+                android:text="@string/samsung_lib_test" />
 
         </LinearLayout>
 

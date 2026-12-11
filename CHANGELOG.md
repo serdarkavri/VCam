@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.29.0
+
+Samsung'un cihazdaki kamera işleme kütüphaneleri için fizibilite testi (13.1).
+
+- Bulgu (Samsung Kamera 17.0.00.43 kaynağı, bilgi için okundu): Samsung'un normal fotoğrafı "Dynamic Shot". HAL önizleme sonucunda `samsung.android.control.dynamicShotCondition` verir: üst 16 bit mod (`MF_HDR`, `LL_HDR`, `HIFI_MERGE*`, `AI_ISP_*`, `SIE_LLHDR_MERGE`...), alt 8 bit kare sayısı. Uygulama o kadar kare çeker ve kendi düğümleriyle birleştirir (çoklu kare, AI ISP, yerel ton, süper çözünürlük). İşleme kütüphaneleri telefonda herkese açık listede: `/system/etc/public.libraries-camera.samsung.txt`, `/vendor/etc/public.libraries.txt`.
+- Ölçüm: HAL bu değeri Vcam'e de gönderiyor (`cmd media.camera watch`, iç mekân gece: `7929859` = mod 0x79 `SIE_LLHDR_MERGE`, 3 kare; `dynamicShotDeviceInfo` 5).
+- Termux ön testi (`untrusted_app` alanı): `/system/lib64` kütüphaneleri (`libLocalTM_pcc`, `libMultiFrameProcessing30`, `libSwIsp_wrapper_v1`) yükleniyor, fabrikaları nesne kurup bırakıyor. `/vendor/lib64` kütüphaneleri yürütülebilir dosyanın ad alanına kapalı; uygulamada `<uses-native-library>` ile açılması gerekiyor.
+- Manifest 13 Samsung kütüphanesini `<uses-native-library android:required="false">` ile ister (başka telefonlarda kurulum etkilenmez).
+- Gelişmiş ayarlarda "Samsung libraries test" düğmesi (yalnız Samsung'da): her kütüphaneyi `dlopen` ile yükler, sürümünü okur, argümansız fabrikasıyla bir motor nesnesi kurar ve bırakır. Görüntü işlenmez. `__*_Create` fabrikalarının bırakma fonksiyonu yok, küçük nesne bellekte kalır. Kod `util/SamsungLibProbe.kt`, `cpp/samsung_probe.cpp` (`libvcamstack`), log `SamsungProbe` (her adımdan önce satır yazar; bir kütüphane süreci düşürürse son satır yerini gösterir).
+- Cihazda doğrulanmadı.
+
 ## v1.28.0
 
 CameraX 1.7 özellikleri: kesintisiz foto/video geçişi, düşük ışık artırma, ön kamera ekran flaşı, RAW (DNG) kaydı, ağır çekim video.

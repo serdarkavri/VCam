@@ -26,6 +26,7 @@ import app.grapheneos.camera.CapturedItems
 import app.grapheneos.camera.NumInputFilter
 import app.grapheneos.camera.R
 import app.grapheneos.camera.databinding.MoreSettingsBinding
+import app.grapheneos.camera.util.SamsungLibProbe
 import app.grapheneos.camera.util.storageLocationToUiString
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -104,6 +105,14 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
             runEngineSelfTest(binding.vcamPlusSelfTest, R.string.vcam_plus_self_test) {
                 VcamPlus.selfTest(applicationContext)
             }
+        }
+        // Loads Samsung's camera processing libraries without processing anything (13.1)
+        binding.samsungLibTest.visibility =
+            if (camConfig.isSamsungDevice) View.VISIBLE else View.GONE
+        binding.samsungLibTest.setOnClickListener {
+            runEngineSelfTest(
+                binding.samsungLibTest, R.string.samsung_lib_test, initPhoton = false,
+            ) { SamsungLibProbe.run() }
         }
 
         // Restarting the app from the lock screen would leave the secure session
@@ -348,11 +357,13 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         } else false
     }
 
-    private fun runEngineSelfTest(button: Button, title: Int, test: () -> String) {
+    private fun runEngineSelfTest(
+        button: Button, title: Int, initPhoton: Boolean = true, test: () -> String,
+    ) {
         button.isEnabled = false
         button.setText(R.string.photon_self_test_running)
 
-        val started = runCatching { PhotonEngine.init(this) }
+        val started = runCatching { if (initPhoton) PhotonEngine.init(this) }
 
         thread {
             val report = started.mapCatching { test() }

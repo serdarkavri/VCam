@@ -44,6 +44,23 @@
         android:memtagMode="async"
         tools:ignore="UnusedAttribute">
 
+        <!-- Samsung's camera processing libraries, public native libraries on Galaxy phones.
+             Loaded only by the Samsung libraries test (util/SamsungLibProbe.kt, ROADMAP 13.1).
+             Not required: other phones do not have them. -->
+        <uses-native-library android:name="libLocalTM_pcc.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libMultiFrameProcessing30.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libSwIsp_wrapper_v1.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libhybridHDR_wrapper.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libAEBHDR_wrapper.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libLocalTM_wrapper.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libBayerAIPhoto.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libbayeraiphoto_wrapper_v1.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libFusionAIPhoto.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libFusionAIPhoto_wrapper.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libBayerSR10.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libTetraSR10.camera.samsung.so" android:required="false"/>
+        <uses-native-library android:name="libsecsuperresolution_wrapper_v1.camera.samsung.so" android:required="false"/>
+
         <!-- The main activity of the app (supports all modes) -->
         <activity
             android:name=".ui.activities.MainActivity"
