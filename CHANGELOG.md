@@ -4,6 +4,8 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
 ## Yayınlanmamış
 
+- Sam Engine (Faz 12) başladı. 12.1: ölçüm aracı `tools/samfit/samfit.cpp` (Termux'ta derlenir, Gradle'a girmez). Aynı sahnenin Samsung Kamera ve Vcam fotoğraflarını hizalar (ölçek, dönme, ayna), iki fotoğrafta da düz olan yamaları eşler, iki çekim arasında hareket edenleri ayıklar. Ton eğrisini, gri yüzeyde beyaz dengesini, renk tonu başına doygunluğu ve ton kaymasını, ΔE'yi (ham ve global ton + 3x3 matris sonrası) yazar; `--samples` yamaları CSV'ye, `--view` hizalamayı görüntüye yazar. Çekim kuralı ve ilk ölçüm `docs/sam-engine.md`'de. Uygulama değişmedi.
+
 - Geliştirme ortamı: proje skill'leri `.claude/skills/` altında repoya eklendi; `CLAUDE.md` bunları yalnızca gerektiğinde yüklemeyi söylüyor. Uygulama değişmedi.
 - Kod haritası `docs/index.md` eklendi; `CLAUDE.md` mimari bölümü güncellendi (burst yolu, `CamConfig` boyutu).
 - Çalışma kuralı: sohbet başına tek iş; biten iş commit ve push edilir, sonraki işten önce `/clear`.

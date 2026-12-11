@@ -154,3 +154,4 @@ Shaders: `photon/app/src/main/assets/shaders/`. Native: `photon/app/src/main/cpp
 - `app/src/androidTest/java/app/grapheneos/camera/`: instrumented `*RegressionTest.kt`; helpers `CaptureSessions.kt`, `WaitUntil.kt`, `ScreenAwakeRule.kt`.
 - CI: `.github/workflows/build.yml`, `release.yml`.
 - Camera hardware notes: `docs/hardware.md`.
+- Sam Engine (ROADMAP Faz 12): pair protocol and measurements `docs/sam-engine.md`; pair measuring tool `tools/samfit/samfit.cpp` (Termux, not in Gradle).

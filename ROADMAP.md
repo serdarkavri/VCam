@@ -79,5 +79,14 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 11.7 VIEWFINDER modu: vizör karelerinden (ImageAnalysis YUV, 4:3'te 4000x3000) 5 kare hizalama + hayalet elemeli birleştirme, C++ `libvcamstack`, AE/AWB kilidi (v1.21.0: renk, ayna ve kumlanma cihazda iyi, ince doku yumuşak). v1.22.0 netlik: en büyük YUV, merkez ağırlıklı 1:1 hizalama, sürekli ağırlık, yalnız Y USM, 4 kare (cihazda: düşük ışıkta doku hâlâ yumuşak, sebep HAL gürültü azaltması). v1.23.0: çekimde HAL NR MINIMAL, gürültüye göre birleştirme eşiği ve keskinleştirme, 6 kare (cihaz testi bekliyor)
 - [~] 11.6 Yüz öncelikli parlaklık: burst isteğinde yüz algılama, gölgedeki yüz için kaldırma tablosu (v1.19.0, ön kamera; cihazda yüz algılama ve kaldırma doğrulandı. v1.20.0 kırmızılık/siyah düzeltmesi test bekliyor)
 
+## Faz 12: Sam Engine (kullanıcı isteği 2026-12-11)
+Hedef: Vcam fotoğrafı Samsung Kamera'nın renk, ton ve dokusuna yaklaşır. Yalnız kendi kodumuz; Samsung'un kodu okunmaz, kopyalanmaz. Hedef Samsung'un fotoğraflarıdır (siyah kutu ölçüm). Çekim kuralı ve ölçümler: `docs/sam-engine.md`.
+- [x] 12.1 Ölçüm aracı `tools/samfit` (C++, Termux): Samsung + Vcam çiftini hizalar (ölçek, dönme, ayna), düz yamaları eşler, hareket edenleri ayıklar; ton eğrisi, nötr beyaz dengesi, renk dilimi başına doygunluk ve ton kayması, ΔE (ham ve global ton + matris sonrası), CSV örnekleri. İlk ölçüm 5 çift: ön kamerada Vcam griyi ~%12 kırmızı, cildi ~%25 doygun veriyor; global dönüşüm ΔE'yi 5-6'dan ~2'ye indiriyor
+- [ ] 12.2 Veri ve uydurma: kurala uygun çiftler (ön ve arka, beş ışık türü), taraf başına 3B LUT, bir çift dışarıda bırakılarak ΔE doğrulaması
+- [ ] 12.3 Uygulama: "Sam Engine" anahtarı, LUT VcamPlus'ın son adımında (`PhotonEngine.beforeEncode`), cihazda samfit ile doğrulama
+- [ ] 12.4 Sahneye göre değişen kısım: beyaz dengesi hedefi ve parlak alan/gölge tonu sahne istatistiğinden
+- [ ] 12.5 Doku: gürültü ve keskinlik Samsung'a göre (düz alanda gürültü, kenar profili)
+- [ ] 12.6 İsteğe bağlı: HAL vendor tag'leri (REA yalnız tag adı ve değeri için; Samsung Kamera kodu projeye girmez)
+
 ## Faz 9 ve 10: Vcam Engine ve VCam Engine+ (iptal, v1.16.0'da kaldırıldı)
 Cihazdaki fotoğraflarda başarısız bulundu (kullanıcı kararı 2026-12-10). Kod git geçmişinde: v1.15.0 etiketi.
