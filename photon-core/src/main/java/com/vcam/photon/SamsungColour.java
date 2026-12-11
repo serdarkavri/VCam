@@ -13,8 +13,10 @@ import android.util.Rational;
  * its matrix from the static calibration, interpolated by colour temperature, which on the Galaxy
  * S25 Ultra leaves neutrals yellow-green and skin orange.
  *
- * <p>Order of preference: Samsung's SW ISP gains and matrix together, then the result's standard
- * neutral point and COLOR_CORRECTION_TRANSFORM, then Photon's own calculation. Photon's
+ * <p>Order of preference: Samsung's SW ISP gains and matrix together, then the standard neutral
+ * point and COLOR_CORRECTION_TRANSFORM, each from the burst's result before the warm-up frame's,
+ * then Photon's own calculation. The Galaxy S25 Ultra sends Vcam no SW ISP matrix, and the
+ * standard one only for frames it develops itself (not RAW-only ones). Photon's
  * Parameters.ReCalcColor calls in here (patched in by PatchPhotonSources). The tag names and types
  * are the HAL's; no Samsung code is used.
  */
@@ -30,21 +32,59 @@ public final class SamsungColour {
     // Precision of the neutral point handed to Photon
     private static final int NEUTRAL_DENOMINATOR = 1 << 20;
 
-    // Whether the photo being processed takes the camera's colour. PROCESSING_LOCK only.
-    private static boolean enabled;
-    // Whether ReCalcColor got a camera matrix for the photo being processed
-    private static boolean matrixFromCamera;
+    // The neutral point and matrix the photo being processed develops with, or null for Photon's
+    // own. Chosen by begin(); PROCESSING_LOCK only.
+    private static Rational[] neutralOfShot;
+    private static ColorSpaceTransform matrixOfShot;
     // Which colour the photo being processed was developed with, or null when not enabled
     private static volatile String source;
 
     private SamsungColour() {
     }
 
-    /** Called by PhotonEngine before each photo. */
-    static void begin(boolean on) {
-        enabled = on;
-        matrixFromCamera = false;
-        source = on ? "Photon calculated" : null;
+    /**
+     * Called by PhotonEngine before each photo: picks the camera colour [burst] develops with.
+     * The HAL reports identity for the matrix of RAW-only frames, so [developed], a frame the camera
+     * developed itself just before the burst (white balance locked since), stands in for it. Either
+     * may be null.
+     */
+    static void begin(boolean on, CaptureResult burst, CaptureResult developed) {
+        neutralOfShot = null;
+        matrixOfShot = null;
+        source = null;
+        if (!on) return;
+        CaptureResult[] results = {burst, developed};
+        String[] names = {"", ", warm-up frame"};
+        for (int i = 0; i < results.length && matrixOfShot == null; i++) {
+            CaptureResult result = results[i];
+            if (result == null) continue;
+            RggbChannelVector gains = swIspGains(result);
+            ColorSpaceTransform transform = swIspTransform(result);
+            if (gains == null || transform == null) continue;
+            float green = (gains.getGreenEven() + gains.getGreenOdd()) / 2;
+            neutralOfShot = new Rational[]{
+                    fraction(green / gains.getRed()),
+                    fraction(1),
+                    fraction(green / gains.getBlue()),
+            };
+            matrixOfShot = transform;
+            source = "Samsung SW ISP" + names[i];
+        }
+        for (int i = 0; i < results.length && matrixOfShot == null; i++) {
+            CaptureResult result = results[i];
+            if (result == null) continue;
+            ColorSpaceTransform transform = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
+            if (!usable(transform)) continue;
+            // The white balance that goes with this matrix
+            Rational[] neutral = result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT);
+            neutralOfShot = neutral != null ? neutral
+                    : burst != null ? burst.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT) : null;
+            matrixOfShot = transform;
+            source = "camera" + names[i];
+        }
+        if (matrixOfShot == null) source = "Photon calculated";
+        Log.i(TAG, source + ": neutral " + java.util.Arrays.toString(neutralOfShot)
+                + ", matrix " + matrixOfShot);
     }
 
     /** Which colour the last photo was developed with, or null when it was Photon's as usual. */
@@ -52,36 +92,27 @@ public final class SamsungColour {
         return source;
     }
 
-    /** The neutral point Photon develops with: from the SW ISP gains when it takes them. */
-    public static Rational[] neutral(CaptureResult result) {
-        Rational[] standard = result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT);
-        if (!enabled) return standard;
-        RggbChannelVector gains = swIspGains(result);
-        if (gains == null || swIspTransform(result) == null) return standard;
-        float green = (gains.getGreenEven() + gains.getGreenOdd()) / 2;
-        return new Rational[]{
-                fraction(green / gains.getRed()),
-                fraction(1),
-                fraction(green / gains.getBlue()),
-        };
+    /** Whether [result] carries a colour matrix the camera developed a frame with. */
+    public static boolean hasColour(CaptureResult result) {
+        return result != null && (usable(result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM))
+                || swIspGains(result) != null && swIspTransform(result) != null);
     }
 
-    /** The matrix Photon develops with: the SW ISP one, else the result's standard one. */
+    /** The neutral point Photon develops with: the camera's chosen by begin(), else the result's. */
+    public static Rational[] neutral(CaptureResult result) {
+        return neutralOfShot != null ? neutralOfShot
+                : result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT);
+    }
+
+    /** The matrix Photon develops with: the camera's chosen by begin(), else the result's. */
     public static ColorSpaceTransform transform(CaptureResult result) {
-        ColorSpaceTransform standard = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
-        if (!enabled) return standard;
-        ColorSpaceTransform swIsp = swIspGains(result) != null ? swIspTransform(result) : null;
-        ColorSpaceTransform chosen = swIsp != null ? swIsp : usable(standard) ? standard : null;
-        matrixFromCamera = chosen != null;
-        source = swIsp != null ? "Samsung SW ISP" : chosen != null ? "camera" : "Photon calculated";
-        Log.i(TAG, source + ": neutral " + java.util.Arrays.toString(neutral(result))
-                + ", matrix " + chosen);
-        return chosen != null ? chosen : standard;
+        return matrixOfShot != null ? matrixOfShot
+                : result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);
     }
 
     /** Whether ReCalcColor should develop with the matrix [transform] returned. */
     public static boolean active() {
-        return enabled && matrixFromCamera;
+        return matrixOfShot != null;
     }
 
     private static RggbChannelVector swIspGains(CaptureResult result) {

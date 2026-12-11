@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.Surface
+import com.vcam.photon.SamsungColour
 
 private const val TAG = "NightBurst"
 
@@ -70,7 +71,7 @@ class NightBurst<F>(
     // Vcam's own white balance from the frames instead of the camera's
     private val ownWhiteBalance: Boolean,
     // The frames, one frame's result, and a request carrying Vcam's white balance, if any
-    private val onShot: (List<F>, TotalCaptureResult, CaptureRequest?) -> Unit,
+    private val onShot: (List<F>, TotalCaptureResult, CaptureRequest?, CaptureResult?) -> Unit,
     private val onClosed: () -> Unit,
     private val onError: (Exception) -> Unit,
 ) {
@@ -80,6 +81,9 @@ class NightBurst<F>(
     private var warmUpReader: ImageReader? = null
 
     private var warmUpFrames = 0
+    // The last warm-up frame the camera developed with a colour matrix: RAW-only burst frames
+    // report identity in its place
+    private var developed: CaptureResult? = null
     private var burstStartedAt = 0L
     private var frameCount = 0
 
@@ -235,10 +239,17 @@ class NightBurst<F>(
         ) = guard {
             if (burstStartedAt != 0L) return@guard
             warmUpFrames++
+            val lens = lensResult(result)
+            if (SamsungColour.hasColour(lens)) {
+                developed = lens
+            } else if (SamsungColour.hasColour(result)) {
+                developed = result
+            }
             // 3A runs on the logical camera, the lens reports its own exposure
             val minFrames = if (quickWarmUp) QUICK_WARM_UP_MIN_FRAMES else WARM_UP_MIN_FRAMES
+            // The first frames after the open carry a zero colour matrix: wait for one with colour
             if (warmUpFrames >= WARM_UP_MAX_FRAMES ||
-                warmUpFrames >= minFrames && hasSettled(result)
+                warmUpFrames >= minFrames && hasSettled(result) && developed != null
             ) {
                 shoot(session, result)
             }
@@ -374,7 +385,7 @@ class NightBurst<F>(
         // These now belong to the receiver, so close() must not release them
         frames.removeAll(usable)
         // Closing the camera takes about 0.3 s, which the engine need not wait for
-        onShot(usable, first, whiteBalance)
+        onShot(usable, first, whiteBalance, developed)
         close()
         onClosed()
     }

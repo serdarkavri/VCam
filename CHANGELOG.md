@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.27.1
+
+VcamPlus kameranın renk matrisini gerçekten kullanır: matris burst öncesi ısınma karesinden alınır (11.2, 12.6).
+
+- Sorun (v1.27.0 cihaz testi): her VcamPlus fotoğrafında EXIF `Colour=Photon calculated`, log `SamsungColour: Photon calculated: neutral [...], matrix null`. Kamera rengi hiç uygulanmadı.
+- Sebep (`cmd media.camera watch`, burst sırasında canlı döküm): Vcam'in burst kareleri yalnız RAW yüzeyine gidiyor ve HAL bu karelerde `android.colorCorrection.transform` olarak birim matris döndürüyor. Arka kamerada `samsung.android.colorCorrection.transformSwIsp` Vcam'e hiç gelmiyor (ne önizlemede ne burst'te); yalnız `gainsSwIsp` geliyor. Ön kamera izlenmedi. v1.27.0 notundaki "HAL ikisini de Vcam'e gönderiyor" gözlemi yanlıştı. Isınma kareleri (YUV) ise gerçek matrisi taşıyor; örnek arka kamera `[1.53 -0.52 -0.01; -0.37 1.52 -0.16; 0.07 -1.04 1.98]`, satır toplamı 1. İlk ~4 karede matris sıfır.
+- `NightBurst` matrisi olan son ısınma karesini (önce lensin kendi sonucu, sonra mantıksal kamera) tutar ve Photon'a verir (`PhotonEngine.Burst.developed`). Burst'te AWB kilitli, yani bu kare burst'le aynı beyaz dengesinde.
+- `SamsungColour.begin` seçimi çekim başına bir kez yapar: SW ISP çifti, sonra standart `neutralColorPoint` + `COLOR_CORRECTION_TRANSFORM`; her biri önce burst sonucundan, sonra ısınma karesinden. Beyaz noktası matrisle aynı sonuçtan alınır. EXIF `Colour=camera, warm-up frame` yazar.
+- Burst, matrisi olan bir ısınma karesi gelmeden başlamaz (en çok 20 kare). Low latency yolunda (en az 2 kare) bu ~2-3 kare ekler.
+- Cihazda doğrulanmadı.
+
 ## v1.27.0
 
 VcamPlus RAW'ı kameranın kendi renk ayarlarıyla işlenir: Samsung'un SW ISP beyaz dengesi ve renk matrisi (11.2, 12.6).

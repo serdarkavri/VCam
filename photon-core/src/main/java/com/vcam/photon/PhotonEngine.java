@@ -131,10 +131,13 @@ public final class PhotonEngine {
         final Bitmap viewfinder;
         // Sam Engine: the camera side's tone curve, after the viewfinder's colour
         final boolean samTone;
+        // A frame the camera developed itself just before the burst: VcamPlus takes the colour
+        // matrix from it, which RAW-only results lack. May be null.
+        final CaptureResult developed;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
                      int rotationDegrees, Style style, List<Frame> frames, CaptureRequest request,
-                     boolean vcamPlus, Bitmap viewfinder, boolean samTone) {
+                     boolean vcamPlus, Bitmap viewfinder, boolean samTone, CaptureResult developed) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
@@ -145,6 +148,7 @@ public final class PhotonEngine {
             this.vcamPlus = vcamPlus;
             this.viewfinder = viewfinder;
             this.samTone = samTone;
+            this.developed = developed;
         }
     }
 
@@ -538,7 +542,7 @@ public final class PhotonEngine {
             VcamPlus.select(context, look);
             viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
             colourReport = null;
-            SamsungColour.begin(burst.vcamPlus);
+            SamsungColour.begin(burst.vcamPlus, burst.result, burst.developed);
             toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
 
             ArrayList<ImageFrame> frames = new ArrayList<>();

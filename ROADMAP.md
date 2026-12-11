@@ -86,7 +86,7 @@ Hedef: Vcam fotoğrafı Samsung Kamera'nın renk, ton ve dokusuna yaklaşır. Ya
 - [~] 12.3 Uygulama: "Sam Engine" anahtarı, taraf başına ton eğrisi VcamPlus'ın son adımında (`PhotonEngine.beforeEncode`, `SamTone.java`, v1.25.0). v1.25.1: loşta yüzde leke ve ezik gölge düzeldi (ön eğri yeniden uyduruldu, eğriler yumuşatıldı, eğri sürümü 2). Cihaz testi bekliyor
 - [ ] 12.4 Sahneye göre değişen kısım: beyaz dengesi (Vcam'de kalan sıcak kayma ön kamerada neredeyse tamamen, arkada ~yarı alınır) ve sahne parlaklığına göre ton (loş sahneyi Samsung loş bırakıyor)
 - [ ] 12.5 Doku: gürültü ve keskinlik Samsung'a göre (düz alanda gürültü, kenar profili)
-- [~] 12.6 HAL vendor tag'leri: VcamPlus RAW'ı Samsung SW ISP beyaz dengesi ve matrisiyle işlenir (`gainsSwIsp`/`transformSwIsp`, v1.27.0, cihaz testi bekliyor)
+- [~] 12.6 HAL vendor tag'leri: VcamPlus RAW'ı kameranın beyaz dengesi ve matrisiyle işlenir (v1.27.0). v1.27.0 cihazda hiç uygulanmadı: RAW-only burst sonucunda matris birim, `transformSwIsp` Vcam'e gelmiyor. v1.27.1 matrisi burst öncesi ısınma karesinden alır (cihaz testi bekliyor)
 
 ## Faz 9 ve 10: Vcam Engine ve VCam Engine+ (iptal, v1.16.0'da kaldırıldı)
 Cihazdaki fotoğraflarda başarısız bulundu (kullanıcı kararı 2026-12-10). Kod git geçmişinde: v1.15.0 etiketi.

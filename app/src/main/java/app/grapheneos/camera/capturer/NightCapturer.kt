@@ -325,15 +325,17 @@ class NightCapturer(private val capturer: ImageCapturer) {
     }
 
     private fun shoot(shot: Shot) {
-        burst = burstOf(shot, PhotonBurstEngine(shot.vcamPlus)) { frames, result, whiteBalance ->
-            processPhoton(shot, frames, result, whiteBalance)
+        burst = burstOf(
+            shot, PhotonBurstEngine(shot.vcamPlus),
+        ) { frames, result, whiteBalance, developed ->
+            processPhoton(shot, frames, result, whiteBalance, developed)
         }.apply { start(cameraManager) }
     }
 
     private fun <F> burstOf(
         shot: Shot,
         engine: BurstEngine<F>,
-        process: (List<F>, TotalCaptureResult, CaptureRequest?) -> Unit,
+        process: (List<F>, TotalCaptureResult, CaptureRequest?, CaptureResult?) -> Unit,
     ) = NightBurst(
         engine,
         shot.cameraId,
@@ -350,9 +352,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
         shot.previewExposure.takeUnless { shot.retried },
         shot.lowLatency && !shot.retried,
         shot.ownWhiteBalance,
-        onShot = { frames, result, whiteBalance ->
+        onShot = { frames, result, whiteBalance, developed ->
             mainExecutor.execute {
-                onShot(shot, engine, frames) { process(frames, result, whiteBalance) }
+                onShot(shot, engine, frames) { process(frames, result, whiteBalance, developed) }
             }
         },
         onClosed = { mainExecutor.execute { onCameraClosed(shot) } },
@@ -414,6 +416,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
         frames: List<PhotonEngine.Frame>,
         result: TotalCaptureResult,
         whiteBalance: CaptureRequest?,
+        developed: CaptureResult?,
     ) {
         val cacheDir = File(activity.applicationContext.cacheDir, "night")
         if (shot.vcamPlus) {
@@ -428,7 +431,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                     shot.physicalId ?: shot.cameraId, shot.characteristics, result,
                     shot.rotationDegrees,
                     if (shot.style == BurstStyle.NIGHT) PhotonEngine.Style.NIGHT else PhotonEngine.Style.PHOTO,
-                    frames, whiteBalance, shot.vcamPlus, shot.viewfinder, shot.samTone,
+                    frames, whiteBalance, shot.vcamPlus, shot.viewfinder, shot.samTone, developed,
                 ),
                 File(cacheDir, "night_${System.currentTimeMillis()}"),
             )
