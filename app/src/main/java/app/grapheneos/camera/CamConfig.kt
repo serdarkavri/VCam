@@ -59,6 +59,8 @@ import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.internal.muxer.MediaMuxerImpl
+import app.grapheneos.camera.capturer.CaptureResults
+import app.grapheneos.camera.capturer.DngSource
 import app.grapheneos.camera.capturer.NightCapturer
 import app.grapheneos.camera.capturer.ViewfinderStacker
 import app.grapheneos.camera.capturer.useLimitedRangeHlg
@@ -136,6 +138,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SAMSUNG_TAGS = "samsung_tags"
             const val SEAMLESS_SWITCH = "seamless_switch"
             const val LOW_LIGHT_BOOST = "low_light_boost"
+            const val RAW_DNG = "raw_dng"
             const val PHOTON_ENGINE = "photon_engine"
             const val VCAM_PLUS = "vcam_plus_engine"
             const val HDR_VIDEO = "hdr_video"
@@ -199,6 +202,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SAMSUNG_TAGS = false
             const val SEAMLESS_SWITCH = false
             const val LOW_LIGHT_BOOST = false
+            const val RAW_DNG = false
             const val PHOTON_ENGINE = true
             const val VCAM_PLUS = false
 
@@ -718,6 +722,58 @@ class CamConfig(private val mActivity: MainActivity) {
                 Log.w(TAG, "Low light boost $enable not applied", exception)
             }
         }, ContextCompat.getMainExecutor(mActivity))
+    }
+
+    // A DNG of the RAW frame beside each JPEG (OUTPUT_FORMAT_RAW_JPEG), in the plain photo mode
+    var rawDng: Boolean
+        get() {
+            return mActivity.settingsDialog.rawDngToggle.isChecked
+        }
+        set(value) {
+            commonPref.edit {
+                putBoolean(SettingValues.Key.RAW_DNG, value)
+            }
+
+            mActivity.settingsDialog.rawDngToggle.isChecked = value
+        }
+
+    // Capture results of the bound session, for the DNG of a RAW + JPEG photo
+    private val rawResults = CaptureResults()
+
+    // Set while the bound ImageCapture takes RAW + JPEG photos
+    var dngSource: DngSource? = null
+        private set
+
+    // The plain photo mode of an activity whose photos are saved as files (not a capture intent).
+    // A photo of the shared photo/video session (seamlessSwitch) is a video snapshot, no RAW.
+    private val isRawDngMode: Boolean
+        get() = currentMode == CameraMode.CAMERA && mActivity.shouldShowCameraModeTabs()
+
+    val isRawDngOffered: Boolean
+        get() = isRawDngMode && !combinedSession &&
+                camera?.cameraInfo?.let { isRawJpegSupported(it) } == true
+
+    private fun isRawJpegSupported(info: CameraInfo): Boolean =
+        ImageCapture.OUTPUT_FORMAT_RAW_JPEG in
+                ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
+
+    private fun isRawJpegSupported(selector: CameraSelector): Boolean {
+        val info = try {
+            cameraProvider?.getCameraInfo(selector)
+        } catch (exception: IllegalArgumentException) {
+            null
+        } ?: return false
+        return isRawJpegSupported(info)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun dngSourceOf(camera: Camera): DngSource? = try {
+        val id = Camera2CameraInfo.from(camera.cameraInfo).cameraId
+        val manager = mActivity.getSystemService(CameraManager::class.java)
+        DngSource(manager.getCameraCharacteristics(id), rawResults)
+    } catch (exception: Exception) {
+        Log.e(TAG, "No camera characteristics for DNG", exception)
+        null
     }
 
     // The photo aspect ratio the user picked, whatever mode is current
@@ -1532,6 +1588,11 @@ class CamConfig(private val mActivity: MainActivity) {
         lowLightBoost = commonPref.getBoolean(
             SettingValues.Key.LOW_LIGHT_BOOST,
             SettingValues.Default.LOW_LIGHT_BOOST
+        )
+
+        rawDng = commonPref.getBoolean(
+            SettingValues.Key.RAW_DNG,
+            SettingValues.Default.RAW_DNG
         )
 
         hdrVideo = commonPref.getBoolean(
@@ -2390,10 +2451,18 @@ class CamConfig(private val mActivity: MainActivity) {
             else -> null
         }
 
+        // RAW + JPEG: a DNG beside each photo. Ultra HDR is another output format, so RAW wins.
+        val useRawJpeg = rawDng && !videoSession && isRawDngMode && appliedExtension == null &&
+                !isPhotonBurst && !mActivity.requiresVideoModeOnly &&
+                isRawJpegSupported(cameraSelector)
+        dngSource = null
+
         val captureMode = when {
             // A burst has to follow the shutter, not lock focus per frame or reach into the past
             isPhotonBurst -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
             waitForFocusLock -> ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+            // The RAW frame is taken with the shot, not picked from the zero shutter lag ring
+            useRawJpeg -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
             // CameraX drops ZSL for extensions only after binding, too late for the session.
             enableZsl && appliedExtension == null -> ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
             else -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
@@ -2539,7 +2608,8 @@ class CamConfig(private val mActivity: MainActivity) {
                     val resolutionSelectorBuilder = ResolutionSelector.Builder()
                         .setAspectRatioStrategy(aspectRatioStrategy)
 
-                    if (selectHighestResolution && !isPhotonBurst) {
+                    // A maximum resolution JPEG would not combine with the RAW stream
+                    if (selectHighestResolution && !isPhotonBurst && !useRawJpeg) {
                         resolutionSelectorBuilder.setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
                     }
 
@@ -2566,6 +2636,10 @@ class CamConfig(private val mActivity: MainActivity) {
                         it.setFlashMode(ImageCapture.FLASH_MODE_OFF)
                         Camera2Interop.Extender(it)
                             .setSessionCaptureCallback(NightCapturer.lastResult)
+                    } else if (useRawJpeg) {
+                        it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+                        rawResults.clear()
+                        Camera2Interop.Extender(it).setSessionCaptureCallback(rawResults)
                     } else if (!videoSession && ultraHdr && isUltraHdrSupported()) {
                         it.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
                     }
@@ -2763,6 +2837,7 @@ class CamConfig(private val mActivity: MainActivity) {
             boundSessionConfig = sessionConfig
             combinedSession = combined
             if (combined) Log.i(TAG, "Photo and video bound together")
+            if (useRawJpeg) dngSource = camera?.let { dngSourceOf(it) }
             whiteBalanceLock = false
             captureLock = false
             applyColorSettings()

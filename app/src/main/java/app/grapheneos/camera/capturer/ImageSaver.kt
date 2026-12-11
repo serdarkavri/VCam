@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.ImageDecoder
 import android.graphics.ImageFormat
 import android.graphics.Rect
+import android.hardware.camera2.DngCreator
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -14,6 +15,7 @@ import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.annotation.Px
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.internal.compat.workaround.ExifRotationAvailability
@@ -31,7 +33,9 @@ import app.grapheneos.camera.util.executeIfAlive
 import app.grapheneos.camera.util.getTreeDocumentUri
 import app.grapheneos.camera.util.removePendingFlagFromUri
 import java.io.ByteArrayInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
@@ -85,6 +89,9 @@ class ImageSaver(
     // A line added to the EXIF image description of a photo the app rendered itself
     var descriptionNote: String? = null
 
+    // Set for a RAW + JPEG capture, whose RAW frame becomes a DNG (see saveDng)
+    var dngSource: DngSource? = null
+
     fun cancelCaptureRequest() {
         isCancelled = true
     }
@@ -97,6 +104,12 @@ class ImageSaver(
     }
 
     override fun onCaptureSuccess(image: ImageProxy) {
+        // A RAW + JPEG capture calls back once per frame, in either order. The JPEG is the photo.
+        if (image.format == ImageFormat.RAW_SENSOR) {
+            dngExecutor.execute { saveDng(image) }
+            return
+        }
+
         mainThreadExecutor.execute(imageCapturer::onCaptureSuccess)
 
         try {
@@ -378,18 +391,18 @@ class ImageSaver(
         // it's important to include milliseconds (SSS), otherwise new image may overwrite the previous one
         SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(captureTime)
 
-    private fun fileName(): String {
-        return IMAGE_NAME_PREFIX + dateString() + imageFileFormat
+    private fun fileName(fileFormat: String = imageFileFormat): String {
+        return IMAGE_NAME_PREFIX + dateString() + fileFormat
     }
 
     private fun mimeType() = MimeTypeMap.getSingleton().getMimeTypeFromExtension(imageFileFormat) ?: "image/*"
 
     @Throws(Exception::class)
-    fun obtainOutputUri(): Uri? {
+    fun obtainOutputUri(fileFormat: String = imageFileFormat, mime: String = mimeType()): Uri? {
         if (saveToMediaStore()) {
             val cv = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName())
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType())
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName(fileFormat))
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, DEFAULT_MEDIA_STORE_CAPTURE_PATH)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
@@ -399,12 +412,57 @@ class ImageSaver(
             try {
                 val treeUri = Uri.parse(storageLocation)
                 val treeDocumentUri = getTreeDocumentUri(treeUri)
-                return DocumentsContract.createDocument(contentResolver, treeDocumentUri, mimeType(), fileName())!!
+                return DocumentsContract.createDocument(contentResolver, treeDocumentUri, mime, fileName(fileFormat))!!
             } catch (e: Exception) {
                 appContext.mainExecutor.execute(imageCapturer::onStorageLocationNotFound)
                 skipErrorDialog = true
                 throw e
             }
+        }
+    }
+
+    // The RAW frame of a RAW + JPEG capture, written as a DNG under the JPEG's name. Only the DNG
+    // is lost when this fails, so a failure is logged and not reported: the JPEG is the photo.
+    @androidx.annotation.OptIn(ExperimentalGetImage::class)
+    private fun saveDng(image: ImageProxy) {
+        var uri: Uri? = null
+        try {
+            val source = dngSource ?: return
+            if (isCancelled) return
+            val frame = image.image ?: throw IllegalStateException("RAW frame without an image")
+
+            val result = source.results.await(frame.timestamp, DNG_RESULT_TIMEOUT_MS)
+                ?: throw IllegalStateException("no capture result for frame ${frame.timestamp}")
+
+            val dng = DngCreator(source.characteristics, result)
+            try {
+                dng.setOrientation(
+                    dngOrientation(
+                        image.imageInfo.rotationDegrees,
+                        imageCaptureMetadata.isReversedHorizontal
+                    )
+                )
+                imageCaptureMetadata.location?.let { dng.setLocation(it) }
+
+                val target = obtainOutputUri(DNG_FILE_FORMAT, DNG_MIME_TYPE)!!
+                uri = target
+                contentResolver.openAssetFileDescriptor(target, "w")!!.use {
+                    val out = BufferedOutputStream(FileOutputStream(it.fileDescriptor), 1 shl 16)
+                    dng.writeImage(out, frame)
+                    out.flush()
+                    Os.fsync(it.fileDescriptor)
+                }
+            } finally {
+                dng.close()
+            }
+
+            if (saveToMediaStore()) removePendingFlagFromUri(contentResolver, uri!!)
+            Log.i(TAG, "DNG saved: ${fileName(DNG_FILE_FORMAT)}, ${frame.width}x${frame.height}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to save the DNG", e)
+            uri?.let { deleteIncompleteImage(it) }
+        } finally {
+            image.close()
         }
     }
 
@@ -434,6 +492,12 @@ class ImageSaver(
     companion object {
         val imageCaptureCallbackExecutor = Executors.newSingleThreadExecutor()
         private val imageWriterExecutor = Executors.newSingleThreadExecutor()
+        // A DNG waits for its capture result and takes longer to write than the JPEG
+        private val dngExecutor = Executors.newSingleThreadExecutor()
+
+        private const val DNG_FILE_FORMAT = ".dng"
+        private const val DNG_MIME_TYPE = "image/x-adobe-dng"
+        private const val DNG_RESULT_TIMEOUT_MS = 1500L
 
         private const val TAG = "ImageSaver"
         private const val LOG_DURATION = false

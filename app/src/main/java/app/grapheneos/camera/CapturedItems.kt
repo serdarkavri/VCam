@@ -519,6 +519,11 @@ object CapturedItems {
     }
 
     fun parseCapturedItem(fileName: String, uri: Uri): CapturedItem? {
+        // The DNG of a RAW + JPEG photo is listed under its JPEG
+        if (fileName.endsWith(".dng", ignoreCase = true)) {
+            return null
+        }
+
         val type = if (fileName.startsWith(IMAGE_NAME_PREFIX)) {
             ITEM_TYPE_IMAGE
         } else if (fileName.startsWith(VIDEO_NAME_PREFIX)) {

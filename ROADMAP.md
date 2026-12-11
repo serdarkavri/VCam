@@ -31,7 +31,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 3.4 Uzun pozlama için Camera2 interop (süre/ISO)
 
 ## Faz 4: Görüntü işleme
-- [ ] 4.1 RAW/DNG çekim
+- [~] 4.1 RAW/DNG çekim. v1.28.0: CAMERA modunda "RAW (DNG)" anahtarı, JPEG yanında DNG, cihaz testi bekliyor
 - [ ] 4.2 Keskinleştirme, ton eğrisi, renk boru hattı
 - [ ] 4.3 Varsayılanları gözden geçir (`selectHighestResolution`, `photoQuality`)
 
