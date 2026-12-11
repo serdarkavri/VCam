@@ -90,7 +90,7 @@ Hedef: Vcam fotoğrafı Samsung Kamera'nın renk, ton ve dokusuna yaklaşır. Ya
 
 ## Faz 13: Samsung işleme kütüphaneleri (kullanıcı kararı 2026-12-11)
 Samsung Kamera'nın çoklu kare, AI ISP, yerel ton ve süper çözünürlük kütüphaneleri telefonda herkese açık native kütüphane. Vcam bunları `<uses-native-library>` ile telefondan yükler; APK'ya kopyalanmaz. Arayüz belgesiz C++; her One UI güncellemesi kırabilir. Kullanıcı lisans riskini (GPLv3 uygulama + kapalı Samsung kütüphanesi) kabul etti.
-- [~] 13.1 Fizibilite: HAL `dynamicShotCondition`'ı Vcam'e veriyor (ölçüldü). "Samsung libraries test" düğmesi kütüphaneleri yükleyip motor nesnesi kurar (v1.29.0, cihaz testi bekliyor)
+- [x] 13.1 Fizibilite: HAL `dynamicShotCondition`'ı Vcam'e veriyor (ölçüldü). "Samsung libraries test" (v1.29.0) S25 Ultra'da: 13 kütüphanenin hepsi yüklendi, motor nesneleri kuruldu ve bırakıldı, çökme yok
 - [ ] 13.2 Kapı açıksa: `secLocalTMWrapper` (yerel ton) Photon çıktısına; sonra AI ISP / çoklu kare
 
 ## Faz 9 ve 10: Vcam Engine ve VCam Engine+ (iptal, v1.16.0'da kaldırıldı)
