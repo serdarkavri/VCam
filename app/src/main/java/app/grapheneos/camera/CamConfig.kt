@@ -150,7 +150,6 @@ class CamConfig(private val mActivity: MainActivity) {
 
             const val PHOTO_QUALITY = "photo_quality"
 
-            const val REMOVE_EXIF_AFTER_CAPTURE = "remove_exif_after_capture"
 
             const val GYROSCOPE_SUGGESTIONS = "gyroscope_suggestions"
 
@@ -211,7 +210,6 @@ class CamConfig(private val mActivity: MainActivity) {
 
             const val PHOTO_QUALITY = 95
 
-            const val REMOVE_EXIF_AFTER_CAPTURE = true
 
             const val GYROSCOPE_SUGGESTIONS = false
 
@@ -950,22 +948,6 @@ class CamConfig(private val mActivity: MainActivity) {
         set(value) {
             val editor = commonPref.edit()
             editor.putInt(SettingValues.Key.PHOTO_QUALITY, value)
-            editor.apply()
-        }
-
-    var removeExifAfterCapture: Boolean
-        get() {
-            return commonPref.getBoolean(
-                SettingValues.Key.REMOVE_EXIF_AFTER_CAPTURE,
-                SettingValues.Default.REMOVE_EXIF_AFTER_CAPTURE
-            )
-        }
-        set(value) {
-            val editor = commonPref.edit()
-            editor.putBoolean(
-                SettingValues.Key.REMOVE_EXIF_AFTER_CAPTURE,
-                value
-            )
             editor.apply()
         }
 

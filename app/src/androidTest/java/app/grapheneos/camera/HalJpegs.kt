@@ -30,7 +30,6 @@ fun imageSaverFor(activity: MainActivity) = ImageSaver(
     CamConfig.SettingValues.Default.STORAGE_LOCATION,
     ".jpg",
     ImageCapture.Metadata(),
-    removeExifAfterCapture = false,
     targetThumbnailWidth = activity.imagePreview.width,
     targetThumbnailHeight = activity.imagePreview.height,
 )

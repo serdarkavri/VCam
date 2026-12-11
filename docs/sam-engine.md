@@ -9,7 +9,7 @@ Kural: yalnız kendi kodumuz. Samsung Kamera'nın kodu tersine çevrilmez, okunm
 - Aynı sahne, aynı yer. Telefon bir yere dayalı ya da sehpada durur. Sahne hareketsizdir: iki çekim arasında kimse kıpırdamaz.
 - Önce Samsung Kamera, Fotoğraf modu, 1x, 4:3. Hemen ardından Vcam, denenen mod, aynı lens, 4:3. Işık değişmeden, bir dakika içinde.
 - Samsung'da filtre yok. Sahne iyileştirici hangi durumdaysa not edilir.
-- Vcam'de "Remove EXIF data after capture" kapalı olsun: motor ve ayarlar EXIF'ten okunur.
+- Vcam v1.25.0 ve sonrası EXIF'i hep yazar: motor, ayarlar ve pozlama EXIF'ten okunur. Daha eski sürümde "Remove EXIF data after capture" kapalı olmalı.
 - Işık çeşitleri: gün ışığı dış mekân, pencere ışığı iç mekân, sıcak lamba, loş, ters ışık. Ön ve arka kamera ayrı ayrı. Karede beyaz ya da gri bir yüzey ve cilt olması ölçümü güçlendirir.
 
 ## samfit

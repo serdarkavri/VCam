@@ -185,31 +185,6 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         pQField.filters = arrayOf(NumInputFilter(this))
         pQField.setOnEditorActionListener(this)
 
-        val exifToggle = binding.removeExifToggle
-        val exifToggleSetting = binding.removeExifSetting
-
-        exifToggleSetting.setOnClickListener {
-            if (camConfig.isInCaptureMode) {
-                showMessage(
-                    getString(R.string.image_taken_in_this_mode_does_not_contain_extra_data)
-                )
-            } else {
-                exifToggle.performClick()
-            }
-        }
-
-        // Lock toggle in checked state in capture mode
-        if (camConfig.isInCaptureMode) {
-            exifToggle.isChecked = true
-            exifToggle.isEnabled = false
-        } else {
-            exifToggle.isChecked = camConfig.removeExifAfterCapture
-        }
-
-        exifToggle.setOnClickListener {
-            camConfig.removeExifAfterCapture = exifToggle.isChecked
-        }
-
         val gSwitch = binding.gyroscopeSettingSwitch
         gSwitch.isChecked = camConfig.gSuggestions
         gSwitch.setOnClickListener {

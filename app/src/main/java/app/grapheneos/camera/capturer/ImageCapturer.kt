@@ -120,7 +120,6 @@ class ImageCapturer(val mActivity: MainActivity) {
             camConfig.storageLocation,
             imageFileFormat,
             imageMetadata,
-            camConfig.removeExifAfterCapture,
             targetThumbnailWidth = preview.width,
             targetThumbnailHeight = preview.height,
         )

@@ -25,7 +25,6 @@ import app.grapheneos.camera.CapturedItem
 import app.grapheneos.camera.IMAGE_NAME_PREFIX
 import app.grapheneos.camera.ITEM_TYPE_IMAGE
 import app.grapheneos.camera.capturer.ImageSaverException.Place
-import app.grapheneos.camera.clearExif
 import app.grapheneos.camera.fixExif
 import app.grapheneos.camera.util.ImageResizer
 import app.grapheneos.camera.util.executeIfAlive
@@ -69,7 +68,6 @@ class ImageSaver(
     val storageLocation: String,
     val imageFileFormat: String,
     val imageCaptureMetadata: ImageCapture.Metadata,
-    val removeExifAfterCapture: Boolean,
     @Px val targetThumbnailWidth: Int,
     @Px val targetThumbnailHeight: Int,
 ) : ImageCapture.OnImageCapturedCallback()
@@ -265,18 +263,12 @@ class ImageSaver(
         val processed = try {
             processExif(original)
         } catch (e: ImageSaverException) {
-            if (removeExifAfterCapture) throw e
             Log.w(TAG, "EXIF rewrite of an Ultra HDR capture failed, saving it unmodified", e)
             return original
         }
         if (hasGainMapMarkers(original) && !hasGainMapMarkers(processed)) {
-            if (removeExifAfterCapture) {
-                // The unmodified bytes would carry the EXIF the user asked to remove
-                Log.w(TAG, "EXIF removal dropped the gain map, the capture is saved without HDR")
-            } else {
-                Log.w(TAG, "EXIF rewrite dropped the gain map, saving the Ultra HDR capture unmodified")
-                return original
-            }
+            Log.w(TAG, "EXIF rewrite dropped the gain map, saving the Ultra HDR capture unmodified")
+            return original
         }
         return processed
     }
@@ -329,15 +321,9 @@ class ImageSaver(
 
         val exifInterface = exif.exifInterface
 
-        if (removeExifAfterCapture) {
-            // TODO improve clearExif() by moving it into ExifInterface
-            exifInterface.clearExif()
-        } else {
-            exifInterface.fixExif(captureTime)
-            software?.let { exifInterface.setAttribute(ExifInterface.TAG_SOFTWARE, it) }
-        }
+        exifInterface.fixExif(captureTime)
+        software?.let { exifInterface.setAttribute(ExifInterface.TAG_SOFTWARE, it) }
 
-        // location metadata setting intentionally ignores the "clear EXIF after capture" setting
         val location = metadata.location
         if (location != null) {
             exif.attachLocation(location)

@@ -4,6 +4,8 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
 ## Yayınlanmamış
 
+- "Remove EXIF data after capture" ayarı kaldırıldı. Fotoğraflar EXIF'i hep taşır: çekim zamanı ve saat dilimi, kamera, pozlama, ISO, lens, Photon/VcamPlus motor bilgisi ve "Software" alanı. Sam Engine ölçümü (12.4) pozlama bilgisine ihtiyaç duyuyor. Konum etiketi ayrı ayar olarak kalır. Başka uygulama için çekimde (`IMAGE_CAPTURE`) fotoğraf eskisi gibi EXIF'siz döner. Ultra HDR'de EXIF yazımı gain map'i bozarsa kameranın kendi baytları kaydedilir. Ayarı açık çekilmiş eski fotoğraflarda galeri tarihi yine dosya sisteminden okur.
+
 - Sam Engine 12.2 (sürüyor): `samfit fit SAHNE1.csv SAHNE2.csv ...` bir kamera tarafı için beyaz dengesini sahne başına, ton eğrisini ve griyi koruyan 3x3 matrisi sahneler arası ortak uydurur. Her sahne yalnız öteki sahnelerden uydurulan modelle ölçülür. Sıcak lamba verisiyle ilk sonuç: matris katkısız, fark beyaz dengesi ve tondan geliyor; ön ve arka ton eğrisi `docs/sam-engine.md`'de. Diğer ışıklarda veri yok. Uygulama değişmedi.
 
 - Sam Engine (Faz 12) başladı. 12.1: ölçüm aracı `tools/samfit/samfit.cpp` (Termux'ta derlenir, Gradle'a girmez). Aynı sahnenin Samsung Kamera ve Vcam fotoğraflarını hizalar (ölçek, dönme, ayna), iki fotoğrafta da düz olan yamaları eşler, iki çekim arasında hareket edenleri ayıklar. Ton eğrisini, gri yüzeyde beyaz dengesini, renk tonu başına doygunluğu ve ton kaymasını, ΔE'yi (ham ve global ton + 3x3 matris sonrası) yazar; `--samples` yamaları CSV'ye, `--view` hizalamayı görüntüye yazar. Çekim kuralı ve ilk ölçüm `docs/sam-engine.md`'de. Uygulama değişmedi.

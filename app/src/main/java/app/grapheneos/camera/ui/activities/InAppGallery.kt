@@ -435,8 +435,8 @@ class InAppGallery : AppCompatActivity() {
                 resolution = readImageResolution(curItem.uri, orientation)
             }
 
-            // Photos carry no Exif dates when "Remove Exif data after capture" is on, which is
-            // the default, so fall back to the timestamps the storage layer keeps.
+            // Photos saved with "Remove Exif data after capture" on (the setting existed up to
+            // v1.24.0) carry no Exif dates, so fall back to the timestamps the storage layer keeps.
             if (dateAdded == null || dateModified == null) {
                 val (created, modified) = queryStoredTimestamps(curItem.uri)
                 if (dateAdded == null && created != null) {
