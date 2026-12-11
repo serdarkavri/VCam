@@ -80,6 +80,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var seamlessSwitchToggle: MaterialSwitch
     var lowLightBoostToggle: MaterialSwitch
     var rawDngToggle: MaterialSwitch
+    var slowMotionToggle: MaterialSwitch
     var naturalProcessingToggle: MaterialSwitch
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
@@ -102,6 +103,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var seamlessSwitchSetting: View
     private var lowLightBoostSetting: View
     private var rawDngSetting: View
+    private var slowMotionSetting: View
     private var whiteBalanceSetting: View
     private var whiteBalanceLockSetting: View
     private var naturalProcessingSetting: View
@@ -361,6 +363,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         seamlessSwitchSetting = binding.seamlessSetting
         lowLightBoostSetting = binding.lowLightBoostSetting
         rawDngSetting = binding.rawDngSetting
+        slowMotionSetting = binding.slowMotionSetting
         whiteBalanceSetting = binding.whiteBalanceSetting
         whiteBalanceLockSetting = binding.whiteBalanceLockSetting
         naturalProcessingSetting = binding.naturalProcessingSetting
@@ -490,6 +493,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.rawDngSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             rawDngToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        slowMotionToggle = binding.slowMotionSwitch
+        slowMotionToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.slowMotion = isChecked
+            camConfig.startCamera(true)
+        }
+        binding.slowMotionSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            slowMotionToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -725,6 +739,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         rawDngSetting.visibility =
             if (camConfig.isRawDngOffered) View.VISIBLE else View.GONE
+
+        slowMotionSetting.visibility =
+            if (camConfig.isSlowMotionSupported) View.VISIBLE else View.GONE
 
         whiteBalanceSetting.visibility =
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE

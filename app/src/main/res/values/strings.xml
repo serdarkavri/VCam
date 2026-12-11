@@ -71,6 +71,8 @@
     <string name="samsung_tags_failed">The camera refused the Samsung tags. Taking standard photos.</string>
     <string name="hdr_video">HDR video</string>
     <string name="fps_60">60 fps</string>
+    <string name="slow_motion">Slow motion</string>
+    <string name="slow_motion_unavailable">Slow motion failed on this camera. Recording at the normal frame rate.</string>
     <string name="fps_60_report">60 fps: camera %1$s, %2$d Samsung tags%3$s. Usable ids: %4$s</string>
     <string name="fps_60_hdr_off">, HDR off</string>
     <string name="fps_60_vendor_failed">The Samsung 60 fps mode failed on this camera. Using the standard frame rate.</string>

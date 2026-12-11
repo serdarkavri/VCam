@@ -54,6 +54,8 @@ import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.GroupableFeatures
+import androidx.camera.video.VideoCapabilities
+import androidx.camera.video.HighSpeedVideoSessionConfig
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -139,6 +141,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SEAMLESS_SWITCH = "seamless_switch"
             const val LOW_LIGHT_BOOST = "low_light_boost"
             const val RAW_DNG = "raw_dng"
+            const val SLOW_MOTION = "slow_motion"
             const val PHOTON_ENGINE = "photon_engine"
             const val VCAM_PLUS = "vcam_plus_engine"
             const val HDR_VIDEO = "hdr_video"
@@ -203,6 +206,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SEAMLESS_SWITCH = false
             const val LOW_LIGHT_BOOST = false
             const val RAW_DNG = false
+            const val SLOW_MOTION = false
             const val PHOTON_ENGINE = true
             const val VCAM_PLUS = false
 
@@ -776,6 +780,58 @@ class CamConfig(private val mActivity: MainActivity) {
         null
     }
 
+    // Slow motion video: a high-speed session (HighSpeedVideoSessionConfig) of preview and video
+    // only, recorded at 120 fps or more and saved at 30 fps
+    var slowMotion: Boolean
+        get() {
+            return mActivity.settingsDialog.slowMotionToggle.isChecked
+        }
+        set(value) {
+            commonPref.edit {
+                putBoolean(SettingValues.Key.SLOW_MOTION, value)
+            }
+
+            mActivity.settingsDialog.slowMotionToggle.isChecked = value
+        }
+
+    // Set for the rest of the process once the camera refuses the high-speed session
+    private var slowMotionFailed = false
+
+    // The high-speed recording capabilities of the camera behind selector, null without any
+    private fun highSpeedCapabilities(selector: CameraSelector): VideoCapabilities? = try {
+        cameraProvider?.getCameraInfo(selector)?.let { Recorder.getHighSpeedVideoCapabilities(it) }
+    } catch (exception: IllegalArgumentException) {
+        null
+    }
+
+    val isSlowMotionSupported: Boolean
+        get() = isVideoMode && !slowMotionFailed &&
+                camera?.cameraInfo?.let { Recorder.getHighSpeedVideoCapabilities(it) } != null
+
+    // The fastest fixed frame rate up to 240 fps the camera records high-speed video at
+    private fun slowMotionSession(
+        videoCapture: VideoCapture<Recorder>,
+        preview: Preview,
+    ): HighSpeedVideoSessionConfig {
+        val probe = HighSpeedVideoSessionConfig.Builder(videoCapture)
+            .setPreview(preview)
+            .setSlowMotionEnabled(true)
+            .build()
+        val ranges = try {
+            cameraProvider?.getCameraInfo(cameraSelector)?.getSupportedFrameRateRanges(probe)
+        } catch (exception: IllegalArgumentException) {
+            null
+        } ?: emptySet()
+        val fps = ranges.filter { it.lower == it.upper && it.upper <= 240 }.maxOfOrNull { it.upper }
+        Log.i(TAG, "Slow motion: frame rates $ranges, chose $fps")
+        if (fps == null) return probe
+        return HighSpeedVideoSessionConfig.Builder(videoCapture)
+            .setPreview(preview)
+            .setSlowMotionEnabled(true)
+            .setFrameRateRange(Range(fps, fps))
+            .build()
+    }
+
     // The photo aspect ratio the user picked, whatever mode is current
     val photoAspectRatio: Int
         get() = commonPref.getInt(
@@ -792,7 +848,7 @@ class CamConfig(private val mActivity: MainActivity) {
     // One session for both modes: Preview, ImageCapture and VideoCapture, all set up as the video
     // mode sets them up. Video is always 16:9, so the photo has to be as well.
     private val wantsCombinedSession: Boolean
-        get() = seamlessSwitch && isSeamlessSwitchOffered &&
+        get() = seamlessSwitch && isSeamlessSwitchOffered && !slowMotion &&
                 photoAspectRatio == AspectRatio.RATIO_16_9
 
     // Photo or video mode, in an activity that offers both
@@ -803,7 +859,7 @@ class CamConfig(private val mActivity: MainActivity) {
     // Whether switching to mode keeps the bound session (see switchModeInSession)
     fun canSwitchInSession(mode: CameraMode): Boolean =
         combinedSession && camera != null && isCombinable(currentMode) && isCombinable(mode) &&
-                seamlessSwitch && photoAspectRatio == AspectRatio.RATIO_16_9
+                seamlessSwitch && !slowMotion && photoAspectRatio == AspectRatio.RATIO_16_9
 
     var ultraHdr: Boolean
         get() {
@@ -1595,6 +1651,11 @@ class CamConfig(private val mActivity: MainActivity) {
             SettingValues.Default.RAW_DNG
         )
 
+        slowMotion = commonPref.getBoolean(
+            SettingValues.Key.SLOW_MOTION,
+            SettingValues.Default.SLOW_MOTION
+        )
+
         hdrVideo = commonPref.getBoolean(
             SettingValues.Key.HDR_VIDEO,
             SettingValues.Default.HDR_VIDEO
@@ -2357,7 +2418,8 @@ class CamConfig(private val mActivity: MainActivity) {
 
         cameraSelector = CameraSelector.Builder()
             .requireLensFacing(lensFacing)
-            .preferSamsungVideoCamera(videoSession)
+            // The Samsung 60 fps camera is not asked for high-speed video
+            .preferSamsungVideoCamera(videoSession && !(isVideoMode && slowMotion))
             .build()
 
         val builder = ImageCapture.Builder()
@@ -2435,13 +2497,24 @@ class CamConfig(private val mActivity: MainActivity) {
         // supports no stabilization at all has nothing to negotiate: it takes the plain fallback
         // path directly, which produces the identical output without a needless feature-group
         // round.
-        val usesFeatureGroup = videoSession && enableEIS && canApplyVideoStabilization()
+        // Slow motion: preview and video only, in a high-speed session, none of the features below
+        val slowMotionCapabilities =
+            if (isVideoMode && !combined && slowMotion && !slowMotionFailed) {
+                highSpeedCapabilities(cameraSelector)
+            } else {
+                null
+            }
+        val useSlowMotion = slowMotionCapabilities != null
+
+        val usesFeatureGroup = videoSession && !useSlowMotion && enableEIS &&
+                canApplyVideoStabilization()
         // 10-bit HLG recording. Inside a feature group it is requested as a feature below; outside
         // one the plain dynamic range setters apply, which are legal exactly because no group is
         // in use.
         // The Samsung HAL refuses 4K at 60 fps together with 10-bit HDR, so 60 fps wins.
-        val useFps60 = videoSession && fps60 && isFps60Supported()
-        val useHdr = videoSession && hdrVideo && !useFps60 && isHdrVideoSupported()
+        val useFps60 = videoSession && !useSlowMotion && fps60 && isFps60Supported()
+        val useHdr = videoSession && !useSlowMotion && hdrVideo && !useFps60 &&
+                isHdrVideoSupported()
 
         // 60 fps follows the same split: a feature inside a group, the plain target frame rate
         // setter (legal only when no group is in use) outside one. When the Samsung vendor tags
@@ -2542,7 +2615,15 @@ class CamConfig(private val mActivity: MainActivity) {
 
                 if (useHdr) recorderBuilder.useLimitedRangeHlg()
 
-                if (!usesFeatureGroup) {
+                if (slowMotionCapabilities != null) {
+                    // The stored quality is one for regular recording: take the largest
+                    // high-speed one instead
+                    val qualities = slowMotionCapabilities.getSupportedQualities(DynamicRange.SDR)
+                    Log.i(TAG, "Slow motion qualities $qualities")
+                    if (qualities.isNotEmpty()) {
+                        recorderBuilder.setQualitySelector(QualitySelector.fromOrderedList(qualities))
+                    }
+                } else if (!usesFeatureGroup) {
                     recorderBuilder.setQualitySelector(QualitySelector.from(videoQuality))
                 }
 
@@ -2586,7 +2667,8 @@ class CamConfig(private val mActivity: MainActivity) {
                 // pre-1.6 setters, restricted to the qualities that permit them -- is a separate
                 // change that needs a device the feature group cannot serve to test on.
 
-                if (mActivity.camConfig.saveVideoAsPreviewed) {
+                // A high-speed session takes no mirror mode
+                if (mActivity.camConfig.saveVideoAsPreviewed && !useSlowMotion) {
                     videoCaptureBuilder.setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
                 }
 
@@ -2595,7 +2677,10 @@ class CamConfig(private val mActivity: MainActivity) {
                 useCasesList.add(videoCapture!!)
             }
 
-            if (!mActivity.requiresVideoModeOnly) {
+            if (useSlowMotion) {
+                // A high-speed session has no still stream
+                imageCapture = null
+            } else if (!mActivity.requiresVideoModeOnly) {
                 imageCapture = builder.let {
                     it.setCaptureMode(captureMode)
 
@@ -2675,9 +2760,12 @@ class CamConfig(private val mActivity: MainActivity) {
                 preview?.targetRotation
                     ?: rotation
             )
-            .setResolutionSelector(
+        // A high-speed session gives the preview the video's size and takes no selector
+        if (!useSlowMotion) {
+            previewBuilder.setResolutionSelector(
                 ResolutionSelector.Builder().setAspectRatioStrategy(aspectRatioStrategy).build()
             )
+        }
 
         // Pixels and potentially other devices enable EIS by default, which reduces the field of
         // view and image quality for image capture if it's not explicitly disabled.
@@ -2689,7 +2777,7 @@ class CamConfig(private val mActivity: MainActivity) {
         // group (see the VideoCapture builder above), and leaving it unset would let a device
         // default preview stabilization cost photo capture its field of view.
         when {
-            usesFeatureGroup -> {}
+            usesFeatureGroup || useSlowMotion -> {}
 
             else -> previewBuilder.setPreviewStabilizationEnabled(false)
         }
@@ -2815,10 +2903,14 @@ class CamConfig(private val mActivity: MainActivity) {
         }
 
         try {
-            val sessionConfig = SessionConfig(
-                useCases = useCasesList,
-                preferredFeatureGroup = preferredFeatures
-            )
+            val sessionConfig = if (useSlowMotion) {
+                slowMotionSession(videoCapture!!, preview!!)
+            } else {
+                SessionConfig(
+                    useCases = useCasesList,
+                    preferredFeatureGroup = preferredFeatures
+                )
+            }
 
             if (preferredFeatures.isNotEmpty()) {
                 val requested = preferredFeatures.toList()
@@ -2865,6 +2957,13 @@ class CamConfig(private val mActivity: MainActivity) {
                 // No extension in play: an IllegalArgumentException is a plain unsupported
                 // configuration (reported and swallowed); anything else is a real bug that must
                 // stay visible.
+                if (exception is IllegalArgumentException && useSlowMotion) {
+                    Log.e(TAG, "Slow motion failed to bind", exception)
+                    slowMotionFailed = true
+                    mActivity.showMessage(mActivity.getString(R.string.slow_motion_unavailable))
+                    startCamera(true)
+                    return
+                }
                 if (exception is IllegalArgumentException && combined) {
                     Log.e(TAG, "Photo and video failed to bind together", exception)
                     startCamera(true, allowCombined = false)
