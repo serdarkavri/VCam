@@ -152,6 +152,13 @@ public final class PhotonEngine {
     private static Bitmap viewfinderOfShot;
     // Sam Engine's tone curve for the photo being processed, or null. PROCESSING_LOCK only.
     private static SamTone toneOfShot;
+    // What the viewfinder colour match did to the last photo, or null
+    private static volatile String colourReport;
+
+    /** What the viewfinder colour match did to the photo [process] last returned, or null. */
+    public static String colourReport() {
+        return colourReport;
+    }
 
     /**
      * Called by HDRX (patched in by PatchPhotonSources) with the rendered photo, right before it
@@ -171,9 +178,11 @@ public final class PhotonEngine {
         }
         if (viewfinder != null) {
             try {
-                ViewfinderColour.match(pixels, rendered.width(), rendered.height(), viewfinder);
+                colourReport = ViewfinderColour.match(pixels, rendered.width(), rendered.height(),
+                        viewfinder);
             } catch (RuntimeException e) {
                 Log.w(TAG, "photo kept its own colour", e);
+                colourReport = "failed: " + e;
             }
         }
         if (tone != null) {
@@ -523,6 +532,7 @@ public final class PhotonEngine {
             }
             VcamPlus.select(context, look);
             viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
+            colourReport = null;
             toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
 
             ArrayList<ImageFrame> frames = new ArrayList<>();

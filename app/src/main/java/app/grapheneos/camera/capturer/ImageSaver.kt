@@ -82,6 +82,9 @@ class ImageSaver(
     // EXIF software tag of a photo the app rendered itself, when it says which engine
     var software: String? = null
 
+    // A line added to the EXIF image description of a photo the app rendered itself
+    var descriptionNote: String? = null
+
     fun cancelCaptureRequest() {
         isCancelled = true
     }
@@ -323,6 +326,13 @@ class ImageSaver(
 
         exifInterface.fixExif(captureTime)
         software?.let { exifInterface.setAttribute(ExifInterface.TAG_SOFTWARE, it) }
+        descriptionNote?.let { note ->
+            val text = exifInterface.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION)
+            exifInterface.setAttribute(
+                ExifInterface.TAG_IMAGE_DESCRIPTION,
+                if (text.isNullOrEmpty()) note else "$text\n $note",
+            )
+        }
 
         val location = metadata.location
         if (location != null) {

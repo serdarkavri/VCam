@@ -72,7 +72,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 
 ## Faz 11: VcamPlus (Photon tabanlı, kullanıcı isteği 2026-12-10)
 - [~] 11.1 Motor, anahtar, "VcamPlus Test" (v1.16.0, cihaz testi bekliyor)
-- [~] 11.2 Renk: ön kamera Samsung tonları (LUT), arka kamerada hafif gölge. v1.17.0: ön kamerada sıcak cilt, koyu orta ton ve siyah noktası, yerel kontrast. v1.18.0: yumuşak siyah, gölge cilt ve dudak rengi, parlak alanda renk solması (cihaz testi bekliyor). v1.24.0: ön ve arka kamerada renk deklanşör anındaki vizör karesine eşlenir (beyaz dengesi + doygunluk; ton Photon'da kalır), cihaz testi bekliyor
+- [~] 11.2 Renk: ön kamera Samsung tonları (LUT), arka kamerada hafif gölge. v1.17.0: ön kamerada sıcak cilt, koyu orta ton ve siyah noktası, yerel kontrast. v1.18.0: yumuşak siyah, gölge cilt ve dudak rengi, parlak alanda renk solması (cihaz testi bekliyor). v1.24.0: renk vizör karesinin ortalamasına eşlendi; beyazı nötr yapmadı (arka sarı-yeşil, ön turuncu cilt). v1.26.0: fotoğraf vizöre hücre hücre hizalanır, nötr ağırlıklı beyaz dengesi + 3x3 renk matrisi (ton Photon'da kalır), rapor EXIF açıklamasında, cihaz testi bekliyor
 - [~] 11.3 Hız: kısa burst, erken işleme, hemen vizör (v1.16.0). Cihazda deklanşörden dosyaya: VcamPlus ön 2.6-3.2 s, arka 4.0-5.3 s; Photon ön 5.1 s, arka 5.2-6.4 s. Hedef ~1.5 s; ölçülen Photon işleme tek başına ~2.3 s (birleştirme 1.4, render 0.7), altına inmek için 11.4 gerekir
 - [ ] 11.4 Camera2 oturumu açık kalır (önizleme + RAW halka tamponu, sıfır gecikme), birleştirme kareler gelirken başlar
 - [~] 11.5 Normal (CAMERA) modda beyaz dengesi kilidi anahtarı (v1.17.0, cihaz testi bekliyor)

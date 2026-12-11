@@ -2,6 +2,18 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.26.0
+
+VcamPlus rengi vizöre hücre hücre eşlenir: beyaz dengesi ve renk matrisi (11.2).
+
+- Sorun (v1.25.1, kullanıcı): VcamPlus beyaz dengesini ve rengi bozuyor; arka kamerada sarı-yeşil ton, ön kamerada turuncu cilt. Ölçüm (arka, sıcak lamba): beyaz duvar Vcam'de R/G 1.110 B/G 0.802, Samsung'da 1.081/0.887. Ama tüm karenin ortalama rengi ikisinde neredeyse aynı (ln B/G -0.264 / -0.255). v1.24.0 eşlemesi tüm karenin ortalamasını eşliyordu; renkli sahnede bu beyazı nötr yapmıyor.
+- `ViewfinderColour` yeniden yazıldı. Fotoğraf ve deklanşör anındaki vizör karesi hücrelere ayrılır (kaba 24, ince 64). Vizörün boş kenarı (önizleme görünümün yalnız bir kısmını doldurur) kırpılır. Fotoğraf vizörün üstüne 8 yönde (4 dönüş x ayna), 0.75-1.4 ölçekte ve küçük kaymalarla yerleştirilir. Log parlaklık korelasyonu en iyi yerleşimi seçer, ince ızgarada iki adımda iyileştirilir.
+- Eşleşen hücre çiftlerinden önce beyaz dengesi (nötre yakın hücreler ağırlıklı, aykırıya dayanıklı), sonra 3x3 renk matrisi (doğrusal sRGB, beyaz dengesine doğru ridge, aykırıya dayanıklı) uydurulur. Uydurma parlaklığa bölünmüş renk üzerinden: iki görüntünün farklı ton eğrisi karışmaz, parlaklık ve ton Photon/Sam'de kalır. Kenar hücrelerinin ağırlığı düşer.
+- Güvenlik: korelasyon 0.75'ten düşükse, başka yön 0.05'ten yakınsa, 200'den az çift varsa ya da uydurma hatayı azaltmıyorsa fotoğraf kendi rengini korur. Kazanç 0.6-1.65 aralığında, matris girdisi beyaz dengesinden en çok 0.4 uzaklaşır.
+- Eşleme raporu EXIF açıklamasına yazılır (`ViewfinderColour=...`: yön, ölçek, korelasyon, çift sayısı, kazançlar, hata önce/sonra, matris, süre). Log etiketi yine `ViewfinderColour`.
+- Telefondaki çiftlerle C++ prototipte denendi (çözünürlük 1/4): arka VcamPlus + Samsung karesinde duvar R/G 1.077 B/G 0.887 oldu (Samsung 1.081/0.887). Ön VcamPlus + Vizör modu karesinde cilt ve beyazlar vizöre yaklaştı, hata 0.124'ten 0.081'e indi. Farklı sahneli çift reddedildi (korelasyon 0.65). Prototipte arama ve uydurma ~120-150 ms.
+- Cihazda doğrulanmadı. Java'ya taşınmış hali yalnız CI'da derlendi.
+
 ## v1.25.1
 
 Sam Engine: düşük ışıkta bozulan ön kamera fotoğrafları düzeldi (eğri sürümü 2).

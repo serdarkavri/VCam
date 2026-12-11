@@ -434,6 +434,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
             )
             val bytes = jpeg.readBytes()
             jpeg.delete()
+            PhotonEngine.colourReport()?.let { shot.saver.descriptionNote = "ViewfinderColour=$it" }
             shot.saver.saveRenderedJpeg(bytes)
         }
     }
