@@ -85,6 +85,33 @@ abstract class PatchPhotonSources : DefaultTask() {
         keepCaptureColors(target.resolve("com/particlesdevs/photoncamera/api/Camera2ApiAutoFix.java"))
         exposeRenderedPixels(target.resolve("com/particlesdevs/photoncamera/processing/encoder/NativeFrame.java"))
         hookBeforeEncode(target.resolve("com/particlesdevs/photoncamera/processing/processor/HdrxProcessor.java"))
+        useCameraColour(target.resolve("com/particlesdevs/photoncamera/processing/render/Parameters.java"))
+    }
+
+    // VcamPlus develops with the white balance and colour matrix the camera reports for the
+    // capture (Samsung's SW ISP pair when present) instead of the matrix Photon derives from the
+    // static calibration (com.vcam.photon.SamsungColour)
+    private fun useCameraColour(file: File) {
+        var text = file.readText()
+        val replacements = listOf(
+            "Rational[] neutralR = result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT);" to
+                "Rational[] neutralR = com.vcam.photon.SamsungColour.neutral(result);",
+            "ColorSpaceTransform CST = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM);" to
+                "ColorSpaceTransform CST = com.vcam.photon.SamsungColour.transform(result);",
+            "        if (wrongCalibration && !hasCustomMatrix) {" to
+                "        if (com.vcam.photon.SamsungColour.active()) {\n" +
+                "            wrongCalibration = true;\n" +
+                "            hasCustomMatrix = false;\n" +
+                "        }\n" +
+                "        if (wrongCalibration && !hasCustomMatrix) {",
+        )
+        for ((old, new) in replacements) {
+            check(text.split(old).size == 2) {
+                "Parameters changed upstream; update PatchPhotonSources"
+            }
+            text = text.replace(old, new)
+        }
+        file.writeText(text)
     }
 
     // VcamPlus recolours the rendered photo in place before it is encoded (PhotonEngine.beforeEncode)

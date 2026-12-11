@@ -135,6 +135,7 @@ Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `SamTone`, `Vcam
 `photon-core/src/main/java/com/vcam/photon/`
 - `PhotonEngine.java`: the only entry from Vcam into Photon.
 - `VcamPlus.java`: quicker burst and own colour look on top of Photon.
+- `SamsungColour.java`: VcamPlus develops RAW with the camera's own white balance and colour matrix (Samsung `gainsSwIsp`/`transformSwIsp` from the capture result, else the standard ones), patched into Photon's `Parameters.ReCalcColor` by `PatchPhotonSources.useCameraColour`.
 - `ViewfinderColour.java`: lines a VcamPlus photo up with the viewfinder frame cell by cell and fits a white balance and 3x3 colour matrix to it, before JPEG encoding; its report goes to the EXIF description (`PhotonEngine.beforeEncode`, hooked into `HdrxProcessor` by `PatchPhotonSources`).
 
 ## Photon submodule

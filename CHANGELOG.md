@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.27.0
+
+VcamPlus RAW'ı kameranın kendi renk ayarlarıyla işlenir: Samsung'un SW ISP beyaz dengesi ve renk matrisi (11.2, 12.6).
+
+- Samsung Kamera 17.0.00.43'ün çözülmüş kodu okundu (kullanıcı kararı; kod kopyalanmadı, yalnız tag adı ve tipi alındı). Samsung uygulaması RAW'dan kendi işlemesi için her sonuçtan iki vendor anahtarı okuyor: `samsung.android.colorCorrection.gainsSwIsp` (RggbChannelVector) ve `samsung.android.colorCorrection.transformSwIsp` (ColorSpaceTransform). HAL tanımı: `0x81430001` float, `0x81430000` rational.
+- Cihazda `cmd media.camera watch` ile görüldü: HAL bu iki anahtarı Vcam'e de gönderiyor. Ön kamerada `gainsSwIsp` [1.375, 1, 1, 2.539], standart `gains` [1.354, 1, 1, 2.532], `neutralColorPoint` bunların tersi. Beyaz dengesi Photon'la zaten aynıymış. Fark renk matrisinde: Photon statik kalibrasyondan kendi matrisini hesaplıyor ("calculated"), kamera ise `transformSwIsp` [1.754, -0.297, -0.457; …] kullanıyor.
+- Yeni `photon-core/.../SamsungColour.java`: VcamPlus çekiminde Photon'un `Parameters.ReCalcColor`'ı beyaz noktasını `gainsSwIsp`'ten, renk matrisini `transformSwIsp`'ten alır. Bunlar yoksa sonucun standart `neutralColorPoint` + `COLOR_CORRECTION_TRANSFORM`'u, o da yoksa Photon'un hesabı kullanılır. Photon'un "captured color correction transform" yolu (sensör RGB / beyaz noktası, sonra matris) zorlanır. Yama derleme anında (`PatchPhotonSources.useCameraColour`), alt modül değişmez. Yalnız VcamPlus; düz Photon motoru eskisi gibi.
+- EXIF açıklamasına `Colour=Samsung SW ISP` (ya da `camera` / `Photon calculated`) satırı eklenir; `ViewfinderColour=` satırı da kalır. Log etiketi `SamsungColour`.
+- VcamPlus ön kamera tabloları (v1.17-v1.20, `vcamplus_front_vN.png`) eski matrisle ayarlanmıştı; renk farkını vizör eşlemesi (v1.26.0) kapatır.
+- Cihazda doğrulanmadı.
+
 ## v1.26.0
 
 VcamPlus rengi vizöre hücre hücre eşlenir: beyaz dengesi ve renk matrisi (11.2).

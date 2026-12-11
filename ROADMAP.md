@@ -80,13 +80,13 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 11.6 Yüz öncelikli parlaklık: burst isteğinde yüz algılama, gölgedeki yüz için kaldırma tablosu (v1.19.0, ön kamera; cihazda yüz algılama ve kaldırma doğrulandı. v1.20.0 kırmızılık/siyah düzeltmesi test bekliyor)
 
 ## Faz 12: Sam Engine (kullanıcı isteği 2026-12-11)
-Hedef: Vcam fotoğrafı Samsung Kamera'nın renk, ton ve dokusuna yaklaşır. Yalnız kendi kodumuz; Samsung'un kodu okunmaz, kopyalanmaz. Hedef Samsung'un fotoğraflarıdır (siyah kutu ölçüm). Çekim kuralı ve ölçümler: `docs/sam-engine.md`.
+Hedef: Vcam fotoğrafı Samsung Kamera'nın renk, ton ve dokusuna yaklaşır. Yalnız kendi kodumuz. Samsung Kamera'nın çözülmüş kodu (`/storage/emulated/0/MT2/reverse/archives`) bilgi için okunabilir (kullanıcı kararı 2026-12-11): tag adı, tipi, değeri, işlem sırası alınır; kod kopyalanmaz. Hedef Samsung'un fotoğraflarıdır (siyah kutu ölçüm). Çekim kuralı ve ölçümler: `docs/sam-engine.md`.
 - [x] 12.1 Ölçüm aracı `tools/samfit` (C++, Termux): Samsung + Vcam çiftini hizalar (ölçek, dönme, ayna), düz yamaları eşler, hareket edenleri ayıklar; ton eğrisi, nötr beyaz dengesi, renk dilimi başına doygunluk ve ton kayması, ΔE (ham ve global ton + matris sonrası), CSV örnekleri. İlk ölçüm 5 çift: ön kamerada Vcam griyi ~%12 kırmızı, cildi ~%25 doygun veriyor; global dönüşüm ΔE'yi 5-6'dan ~2'ye indiriyor
 - [~] 12.2 Veri ve uydurma: `samfit fit` (sahne başına beyaz dengesi, taraf başına ton eğrisi ve griyi koruyan matris, her sahne ötekilerden uydurulan modelle doğrulanır). Sıcak lamba verisi (ön 4, arka 2 sahne): matris katkısız, fark beyaz dengesi ve tondan; ön ve arka ton eğrisi çıktı. Eksik: gün ışığı, pencere, loş, ters ışık çiftleri. 3B LUT bu veriyle uydurulamaz
 - [~] 12.3 Uygulama: "Sam Engine" anahtarı, taraf başına ton eğrisi VcamPlus'ın son adımında (`PhotonEngine.beforeEncode`, `SamTone.java`, v1.25.0). v1.25.1: loşta yüzde leke ve ezik gölge düzeldi (ön eğri yeniden uyduruldu, eğriler yumuşatıldı, eğri sürümü 2). Cihaz testi bekliyor
 - [ ] 12.4 Sahneye göre değişen kısım: beyaz dengesi (Vcam'de kalan sıcak kayma ön kamerada neredeyse tamamen, arkada ~yarı alınır) ve sahne parlaklığına göre ton (loş sahneyi Samsung loş bırakıyor)
 - [ ] 12.5 Doku: gürültü ve keskinlik Samsung'a göre (düz alanda gürültü, kenar profili)
-- [ ] 12.6 İsteğe bağlı: HAL vendor tag'leri (REA yalnız tag adı ve değeri için; Samsung Kamera kodu projeye girmez)
+- [~] 12.6 HAL vendor tag'leri: VcamPlus RAW'ı Samsung SW ISP beyaz dengesi ve matrisiyle işlenir (`gainsSwIsp`/`transformSwIsp`, v1.27.0, cihaz testi bekliyor)
 
 ## Faz 9 ve 10: Vcam Engine ve VCam Engine+ (iptal, v1.16.0'da kaldırıldı)
 Cihazdaki fotoğraflarda başarısız bulundu (kullanıcı kararı 2026-12-10). Kod git geçmişinde: v1.15.0 etiketi.

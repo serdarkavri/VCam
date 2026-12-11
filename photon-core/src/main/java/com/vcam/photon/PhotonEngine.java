@@ -155,6 +155,11 @@ public final class PhotonEngine {
     // What the viewfinder colour match did to the last photo, or null
     private static volatile String colourReport;
 
+    /** Which camera colour the photo [process] last returned was developed with, or null. */
+    public static String colourSource() {
+        return SamsungColour.source();
+    }
+
     /** What the viewfinder colour match did to the photo [process] last returned, or null. */
     public static String colourReport() {
         return colourReport;
@@ -533,6 +538,7 @@ public final class PhotonEngine {
             VcamPlus.select(context, look);
             viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
             colourReport = null;
+            SamsungColour.begin(burst.vcamPlus);
             toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
