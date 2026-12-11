@@ -743,7 +743,7 @@ class CamConfig(private val mActivity: MainActivity) {
     private var captureLock = false
 
     // Returns the request's future, or null without a camera
-    fun setCaptureLock(locked: Boolean): ListenableFuture<Void>? {
+    fun setCaptureLock(locked: Boolean): ListenableFuture<Void?>? {
         captureLock = locked
         return applyColorSettings()
     }
@@ -751,7 +751,7 @@ class CamConfig(private val mActivity: MainActivity) {
     // Through Camera2CameraControl because CameraX asks for automatic white balance itself, and
     // only options set this way override that. They are kept per camera: set them after each bind.
     // Each call replaces all of them, so every option set this way has to be added here.
-    private fun applyColorSettings(): ListenableFuture<Void>? {
+    private fun applyColorSettings(): ListenableFuture<Void?>? {
         val camera = camera ?: return null
         val options = CaptureRequestOptions.Builder()
         if (captureLock) {
