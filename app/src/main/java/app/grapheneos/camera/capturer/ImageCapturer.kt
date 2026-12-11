@@ -74,7 +74,8 @@ class ImageCapturer(val mActivity: MainActivity) {
 
     @SuppressLint("RestrictedApi")
     fun takePicture() {
-        if (camConfig.camera == null) {
+        // A camera session of Vcam's own has no CameraX camera
+        if (camConfig.camera == null && camConfig.burstSession == null) {
             return
         }
 
@@ -131,7 +132,7 @@ class ImageCapturer(val mActivity: MainActivity) {
         fadeCaptureButton()
         when {
             camConfig.isViewfinderMode -> viewfinderStacker.capture(imageSaver)
-            camConfig.isPhotonBurst -> nightCapturer.capture(imageCapture!!, imageSaver)
+            camConfig.isPhotonBurst -> nightCapturer.capture(imageCapture, imageSaver)
             else -> imageCapture!!.takePicture(ImageSaver.imageCaptureCallbackExecutor, imageSaver)
         }
     }

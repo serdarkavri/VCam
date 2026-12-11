@@ -18,6 +18,7 @@ import android.util.Range
 import android.util.Size
 import android.view.MotionEvent
 import android.view.SurfaceView
+import android.view.Surface
 import android.view.View
 import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
@@ -63,6 +64,7 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.internal.muxer.MediaMuxerImpl
 import app.grapheneos.camera.capturer.CaptureResults
 import app.grapheneos.camera.capturer.DngSource
+import app.grapheneos.camera.capturer.BurstSession
 import app.grapheneos.camera.capturer.NightCapturer
 import app.grapheneos.camera.capturer.ViewfinderStacker
 import app.grapheneos.camera.capturer.useLimitedRangeHlg
@@ -135,6 +137,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val NATURAL_PROCESSING = "natural_processing"
             const val PHOTOFOTO_HDR = "photofoto_hdr"
             const val PHOTON_LOW_LATENCY = "photon_low_latency"
+            const val PERSISTENT_SESSION = "persistent_session"
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val SAM_ENGINE = "sam_engine"
             const val SAMSUNG_TAGS = "samsung_tags"
@@ -200,6 +203,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val NATURAL_PROCESSING = false
             const val PHOTOFOTO_HDR = false
             const val PHOTON_LOW_LATENCY = false
+            const val PERSISTENT_SESSION = false
             const val VCAM_WHITE_BALANCE = false
             const val SAM_ENGINE = false
             const val SAMSUNG_TAGS = false
@@ -442,8 +446,20 @@ class CamConfig(private val mActivity: MainActivity) {
 
     val canTakePicture: Boolean
         get() {
-            return imageCapture != null || (isViewfinderMode && iAnalyzer != null)
+            return imageCapture != null || (isViewfinderMode && iAnalyzer != null) ||
+                    burstSession != null
         }
+
+    // Night and PhotoFoto on a camera session of Vcam's own instead of CameraX (persistentSession).
+    // CameraX is unbound while it is open, so camera and imageCapture are null.
+    var burstSession: BurstSession? = null
+        private set
+
+    // A session that failed is not tried again until the camera is next released
+    private var burstSessionFailed = false
+
+    // The device's rotation for photos, which a session has no ImageCapture to keep
+    var photoRotation = Surface.ROTATION_0
 
     val isViewfinderMode: Boolean
         get() = currentMode == CameraMode.VIEWFINDER
@@ -878,6 +894,7 @@ class CamConfig(private val mActivity: MainActivity) {
         set(value) {
             if (field == value) return
             field = value
+            burstSession?.setWhiteBalance(value)
             applyColorSettings()
         }
 
@@ -965,6 +982,17 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.samEngineToggle.isChecked = value
         }
+
+    // Night and PhotoFoto keep the camera open in a Camera2 session of Vcam's own: see BurstSession
+    var persistentSession = SettingValues.Default.PERSISTENT_SESSION
+        private set
+
+    fun updatePersistentSession(value: Boolean) {
+        if (persistentSession == value) return
+        persistentSession = value
+        commonPref.edit { putBoolean(SettingValues.Key.PERSISTENT_SESSION, value) }
+        if (isPhotonBurst) startCamera(true)
+    }
 
     // Night and PhotoFoto bursts take the camera from CameraX at once and meter less
     var photonLowLatency: Boolean
@@ -1213,9 +1241,13 @@ class CamConfig(private val mActivity: MainActivity) {
             editor.apply()
         }
 
-    val isZslSupported: Boolean by lazy {
-        camera!!.cameraInfo.isZslSupported
-    }
+    private var zslSupported: Boolean? = null
+
+    // A camera session of Vcam's own has no CameraX camera to ask
+    val isZslSupported: Boolean
+        get() = zslSupported
+            ?: camera?.cameraInfo?.isZslSupported?.also { zslSupported = it }
+            ?: false
 
     // Whether the EIS toggle has anything to act on. Stabilization is only ever requested through
     // the feature group (see startCamera), which in turn needs the platform to be able to verify
@@ -1518,6 +1550,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.PERSISTENT_SESSION)) {
+            editor.putBoolean(
+                SettingValues.Key.PERSISTENT_SESSION,
+                SettingValues.Default.PERSISTENT_SESSION
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.PHOTON_LOW_LATENCY)) {
             editor.putBoolean(
                 SettingValues.Key.PHOTON_LOW_LATENCY,
@@ -1630,6 +1669,12 @@ class CamConfig(private val mActivity: MainActivity) {
             SettingValues.Key.PHOTON_LOW_LATENCY,
             SettingValues.Default.PHOTON_LOW_LATENCY
         )
+
+        persistentSession = commonPref.getBoolean(
+            SettingValues.Key.PERSISTENT_SESSION,
+            SettingValues.Default.PERSISTENT_SESSION
+        )
+        mActivity.settingsDialog.persistentSessionToggle.isChecked = persistentSession
 
         ultraHdr = commonPref.getBoolean(
             SettingValues.Key.ULTRA_HDR,
@@ -1877,7 +1922,7 @@ class CamConfig(private val mActivity: MainActivity) {
             val onExtensionsSettled = {
                 if (waitForExtensions) {
                     startCamera(forced = providerRequestForced)
-                } else if (camera != null && !mActivity.isDestroyed) {
+                } else if ((camera != null || burstSession != null) && !mActivity.isDestroyed) {
                     loadTabs()
                 }
             }
@@ -2355,6 +2400,8 @@ class CamConfig(private val mActivity: MainActivity) {
     // nothing. Only this activity's own bind is removed: another one may already be using the
     // provider by the time this one stops.
     fun releaseCamera() {
+        closeBurstSession()
+        burstSessionFailed = false
         val sessionConfig = boundSessionConfig ?: return
         // Only a bound camera takes viewfinder frames, and binding needs imageCapturer
         mActivity.imageCapturer.cancelViewfinderShot()
@@ -2371,7 +2418,7 @@ class CamConfig(private val mActivity: MainActivity) {
     // Start the camera with latest hard configuration
     @SuppressLint("RestrictedApi")
     fun startCamera(forced: Boolean = false, allowCombined: Boolean = true) {
-        if ((!forced && camera != null) || cameraProvider == null) return
+        if ((!forced && (camera != null || burstSession != null)) || cameraProvider == null) return
 
         // CameraX retries the open until the camera service is back
         stopAwaitingCameraReturn()
@@ -2468,6 +2515,9 @@ class CamConfig(private val mActivity: MainActivity) {
                 Log.e(TAG, "This camera has no RAW output, PhotoFoto takes plain photos")
             }
         }
+
+        closeBurstSession()
+        if (isPhotonBurst && startBurstSession()) return
 
         val useCasesList = arrayListOf<UseCase>()
 
@@ -3034,6 +3084,125 @@ class CamConfig(private val mActivity: MainActivity) {
             mActivity.sensorNotifier?.forceUpdateGyro()
         } else {
             mActivity.gCircleFrame.visibility = View.GONE
+        }
+    }
+
+    // Night and PhotoFoto on a Camera2 session of Vcam's own. False when this camera can't have
+    // one; the caller binds CameraX instead.
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun startBurstSession(): Boolean {
+        if (!persistentSession || burstSessionFailed) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val session = try {
+            val info = cameraProvider?.getCameraInfo(cameraSelector) ?: return false
+            val cameraId = Camera2CameraInfo.from(info).cameraId
+            val manager = mActivity.getSystemService(CameraManager::class.java)
+            val characteristics = manager.getCameraCharacteristics(cameraId)
+            val rawSize = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+                ?.maxByOrNull { it.width.toLong() * it.height }
+                ?: return false
+            BurstSession(
+                manager, cameraId, characteristics, rawSize, whiteBalance,
+                onStreaming = { onBurstSessionStreaming(it) },
+                onError = { failed, cause -> onBurstSessionError(failed, cause) },
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "No camera session of our own for this camera", e)
+            return false
+        }
+
+        // CameraX was unbound above
+        camera = null
+        imageCapture = null
+        preview = null
+        boundSessionConfig = null
+        dngSource = null
+        whiteBalanceLock = false
+        captureLock = false
+        burstSession = session
+        session.start()
+        mActivity.showSessionView(session.viewfinderSize) { session.attachViewfinder(it) }
+        Log.i(
+            TAG, "$currentMode on a camera session: camera ${session.cameraId}, " +
+                    "raw ${session.rawSize}, viewfinder ${session.viewfinderSize}"
+        )
+
+        loadTabs()
+
+        zoomStateSource?.removeObserver(zoomStateObserver)
+        zoomStateSource = null
+        handler.removeCallbacks(attachZoomState)
+        zoomState = session.zoomState
+        mActivity.zoomBar.updateThumb(false)
+        mActivity.exposureBar.setExposureConfig(session.exposureState)
+        mActivity.settingsDialog.torchToggle.isChecked = false
+
+        // Taps and pinches still land on the PreviewView under the session's viewfinder
+        mActivity.previewView.setOnTouchListener(mActivity)
+        mActivity.previewView.applyPreviewRatio(
+            AspectRatio.RATIO_4_3,
+            session.characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
+        )
+
+        // photoRotation
+        mActivity.forceUpdateOrientationSensor()
+        if (isInPhotoMode) mActivity.sensorNotifier?.forceUpdateGyro()
+        return true
+    }
+
+    private fun closeBurstSession() {
+        val session = burstSession ?: return
+        burstSession = null
+        zoomState = null
+        session.close()
+        mActivity.showPreviewTransition()
+        mActivity.hideSessionView()
+    }
+
+    private fun onBurstSessionStreaming(session: BurstSession) {
+        if (burstSession !== session) return
+        mActivity.onPreviewStreaming()
+    }
+
+    // Lost to another app, or the camera refused the session: CameraX takes over, and knows how to
+    // wait for a camera to come back
+    private fun onBurstSessionError(session: BurstSession, cause: Exception) {
+        if (burstSession !== session) return
+        Log.e(TAG, "The camera session failed, binding CameraX instead", cause)
+        burstSessionFailed = true
+        closeBurstSession()
+        if (mActivity.isStarted) startCamera(true)
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        val session = burstSession
+        if (session == null) {
+            camera?.cameraControl?.setZoomRatio(ratio)
+            return
+        }
+        session.setZoomRatio(ratio)
+        zoomState = session.zoomState
+        mActivity.zoomBar.updateThumb()
+    }
+
+    fun setLinearZoom(linearZoom: Float) {
+        val session = burstSession
+        if (session == null) {
+            camera?.cameraControl?.setLinearZoom(linearZoom)
+            return
+        }
+        session.setLinearZoom(linearZoom)
+        zoomState = session.zoomState
+        mActivity.zoomBar.updateThumb()
+    }
+
+    fun setExposureIndex(index: Int) {
+        val session = burstSession
+        if (session == null) {
+            camera?.cameraControl?.setExposureCompensationIndex(index)
+        } else {
+            session.setExposureIndex(index)
         }
     }
 

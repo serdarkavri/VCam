@@ -14,6 +14,7 @@ import android.os.Looper
 import android.util.Log
 import android.util.Size
 import android.util.SizeF
+import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -38,6 +39,8 @@ private const val CAMERA_RELEASE_TIMEOUT_MS = 3_000L
 private const val CAMERA_SWAP_MS = 3_000L
 // The same for VcamPlus, which neither waits for CameraX nor for the exposure to settle
 private const val QUICK_CAMERA_SWAP_MS = 1_000L
+// A burst from the open session: only the hand-over to the engine
+private const val SESSION_SWAP_MS = 200L
 // VcamPlus shoots again while it works on this many bursts less one; each holds its frames
 private const val QUICK_BURSTS_AT_ONCE = 2
 // A frame takes at least this long however short its exposure is
@@ -50,7 +53,9 @@ private const val MAIN_LENS_MAX_ZOOM = 2.5f
  * night extension) uses a long shutter, PhotoFoto PhotonCamera's photo mode exposure. The burst
  * takes the camera away from CameraX for a moment, see [NightBurst]. VcamPlus is the same engine
  * with quicker bursts and colours of its own, and gives the viewfinder back while the photo is
- * still in work.
+ * still in work. With a camera session of Vcam's own ([BurstSession]) the burst comes from the open
+ * session and the viewfinder never leaves; a lens the session doesn't stream RAW from still takes
+ * the camera for the shot.
  */
 @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 class NightCapturer(private val capturer: ImageCapturer) {
@@ -83,6 +88,8 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val physicalId: String?,
         // Of that lens, when there is one
         val characteristics: CameraCharacteristics,
+        // The open session the burst borrows, null when the burst opens the camera itself
+        val session: BurstSession?,
         val rawSize: Size,
         // Digital zoom on top of the lens
         val zoom: Float,
@@ -129,13 +136,31 @@ class NightCapturer(private val capturer: ImageCapturer) {
     val isBusy: Boolean
         get() = inProcessing >= if (capturer.camConfig.vcamPlusEnabled) QUICK_BURSTS_AT_ONCE else 1
 
-    fun capture(imageCapture: ImageCapture, saver: ImageSaver) {
-        val camera = capturer.camConfig.camera ?: return
+    fun capture(imageCapture: ImageCapture?, saver: ImageSaver) {
+        val open = capturer.camConfig.burstSession
+        val camera = capturer.camConfig.camera
+        if (open == null && (camera == null || imageCapture == null)) return
 
         val shot = try {
             PhotonEngine.init(activity)
-            val logical = Camera2Interop.getCameraCharacteristics(camera.cameraInfo)
-            val zoom = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+            val cameraId: String
+            val logical: CameraCharacteristics
+            val zoom: Float
+            val rotationDegrees: Int
+            val preview: TotalCaptureResult?
+            if (open != null) {
+                cameraId = open.cameraId
+                logical = open.characteristics
+                zoom = open.zoomRatio
+                rotationDegrees = sensorRotation(logical, capturer.camConfig.photoRotation)
+                preview = open.latest
+            } else {
+                cameraId = Camera2CameraInfo.from(camera!!.cameraInfo).cameraId
+                logical = Camera2Interop.getCameraCharacteristics(camera.cameraInfo)
+                zoom = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+                rotationDegrees = camera.cameraInfo.getSensorRotationDegrees(imageCapture!!.targetRotation)
+                preview = lastResult.value
+            }
             val lens = if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
                 pickLens(logical, zoom)
             } else {
@@ -145,12 +170,12 @@ class NightCapturer(private val capturer: ImageCapturer) {
             val focusable = (characteristics.get(
                 CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE
             ) ?: 0f) > 0f
-            val preview = lastResult.value
             // The preview's focus is only of use on the lens the preview is on
             val previewLens = preview?.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
             val sameLens = lens.physicalId == null || lens.physicalId == previewLens
             val vcamPlus = capturer.camConfig.vcamPlusEnabled
-            val lowLatency = vcamPlus || capturer.camConfig.photonLowLatency
+            // Vcam's own session hands the camera over at once too
+            val lowLatency = vcamPlus || open != null || capturer.camConfig.photonLowLatency
             val previewZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 preview?.get(CaptureResult.CONTROL_ZOOM_RATIO)
             } else {
@@ -166,18 +191,26 @@ class NightCapturer(private val capturer: ImageCapturer) {
             }
             val previewTimeNs = preview?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             val previewIso = preview?.get(CaptureResult.SENSOR_SENSITIVITY)
+            // The session streams RAW from the logical camera, which is the main lens only while
+            // the viewfinder is on it
+            val inSession = open != null && open.isStreaming &&
+                    lens.physicalId == null && meteredOnLens
+            if (open != null) {
+                Log.d(TAG, "zoom $zoom, " + if (inSession) "burst in session" else "camera taken for the burst")
+            }
             Shot(
                 saver,
-                Camera2CameraInfo.from(camera.cameraInfo).cameraId,
+                cameraId,
                 lens.physicalId,
                 characteristics,
-                if (lens.physicalId == null) {
-                    imageCapture.resolutionInfo?.resolution ?: largestRawSize(characteristics)
-                } else {
-                    largestRawSize(characteristics)
+                open.takeIf { inSession },
+                when {
+                    lens.physicalId != null -> largestRawSize(characteristics)
+                    open != null -> open.rawSize
+                    else -> imageCapture?.resolutionInfo?.resolution ?: largestRawSize(characteristics)
                 },
                 lens.zoom,
-                camera.cameraInfo.getSensorRotationDegrees(imageCapture.targetRotation),
+                rotationDegrees,
                 preview?.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { focusable && sameLens },
                 if (capturer.camConfig.currentMode == CameraMode.PHOTOFOTO) {
                     BurstStyle.PHOTO
@@ -219,6 +252,11 @@ class NightCapturer(private val capturer: ImageCapturer) {
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
         if (shot.vcamPlus) shot.viewfinder = activity.lastFrame
+        if (shot.session != null) {
+            // The viewfinder streams on through the burst
+            shoot(shot)
+            return
+        }
         activity.startBurstAnimation()
         capturer.camConfig.releaseCamera()
         if (shot.lowLatency) {
@@ -243,7 +281,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
     // From the shutter press until the preview is back, going by what the preview is metering now
     private fun expectedWaitMs(shot: Shot): Long {
-        val result = lastResult.value
+        val result = shot.session?.latest ?: lastResult.value
         val timeNs = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
         val iso = result?.get(CaptureResult.SENSOR_SENSITIVITY)
         val plan = if (timeNs != null && iso != null) {
@@ -253,7 +291,11 @@ class NightCapturer(private val capturer: ImageCapturer) {
         } else {
             null
         }
-        val swapMs = if (shot.vcamPlus) QUICK_CAMERA_SWAP_MS else CAMERA_SWAP_MS
+        val swapMs = when {
+            shot.session != null -> SESSION_SWAP_MS
+            shot.vcamPlus -> QUICK_CAMERA_SWAP_MS
+            else -> CAMERA_SWAP_MS
+        }
         if (plan == null) return swapMs + BURST_FRAMES * SHORTEST_FRAME_NS / 1_000_000
         val burstNs = (0 until plan.frames).sumOf { step ->
             val frameNs = if (shot.bracketing && plan.isBright(step)) plan.brightTimeNs else plan.timeNs
@@ -294,6 +336,20 @@ class NightCapturer(private val capturer: ImageCapturer) {
         val sensor: SizeF = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
             ?: return null
         return focal * 43.27 / hypot(sensor.width.toDouble(), sensor.height.toDouble())
+    }
+
+    // What CameraX's getSensorRotationDegrees gives for a target rotation
+    private fun sensorRotation(characteristics: CameraCharacteristics, surfaceRotation: Int): Int {
+        val sensor = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+        val degrees = when (surfaceRotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        val back = characteristics.get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_BACK
+        return if (back) (sensor - degrees + 360) % 360 else (sensor + degrees) % 360
     }
 
     private fun largestRawSize(characteristics: CameraCharacteristics): Size {
@@ -359,11 +415,13 @@ class NightCapturer(private val capturer: ImageCapturer) {
         },
         onClosed = { mainExecutor.execute { onCameraClosed(shot) } },
         onError = { mainExecutor.execute { fail(shot, it) } },
+        openSession = shot.session,
     )
 
     private fun fail(shot: Shot, cause: Exception) {
         if (pending !== shot) return
-        if (shot.lowLatency && !shot.retried) {
+        // A burst in the session had the camera already; it has nothing to wait for
+        if (shot.session == null && shot.lowLatency && !shot.retried) {
             Log.w(TAG, "low latency burst failed, waiting for CameraX to close the camera", cause)
             shot.retried = true
             burst?.close()
@@ -403,6 +461,11 @@ class NightCapturer(private val capturer: ImageCapturer) {
         // Cancelled, or the next shot has the camera by now
         if (!shot.delivered || pending != null) return
         burst = null
+        if (shot.session != null) {
+            // The viewfinder never left
+            activity.cdTimer.hideRemaining()
+            return
+        }
         if (shot.vcamPlus) {
             // The viewfinder is the user's again; the photo follows
             activity.cdTimer.hideRemaining()

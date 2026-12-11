@@ -14,6 +14,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 
 - Photo: `ImageCapturer.takePicture` → CameraX → `ImageSaver` (`onCaptureSuccess`, `extractJpegBytes`, `saveImage`, `generateThumbnail`).
 - Burst (Night and PhotoFoto, `isPhotonBurst`): `ImageCapturer` → `NightCapturer.capture` → `NightBurst` (CameraX released, Camera2 RAW burst, plan from `PhotonBurstEngine`) → `PhotonEngine.process` → `ImageSaver.saveRenderedJpeg`; preview via `restartPreview`.
+- Burst with "Keep camera open" (`CamConfig.persistentSession`): CameraX is not bound; `CamConfig.startBurstSession` opens `BurstSession` (Camera2 viewfinder on `MainActivity.sessionView` + RAW reader). `NightBurst` borrows the open session (`openSession`); lenses other than the main one fall back to the path above. Zoom, tap focus and exposure go through `CamConfig.setZoomRatio`/`setLinearZoom`/`setExposureIndex` and `BurstSession.focusAt`.
 - Viewfinder mode (`isViewfinderMode`): no ImageCapture; `ImageCapturer` → `ViewfinderStacker.capture` (AE/AWB lock via `CamConfig.setCaptureLock`) → ImageAnalysis frames → `VStackNative` (`app/src/main/cpp/`, `libvcamstack`) → NV21 → `YuvImage` JPEG → `ImageSaver.saveRenderedJpeg`.
 - Video: `VideoCapturer.startRecording` → `onRecordEvent` → `saveOutput`.
 
@@ -24,6 +25,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 | Photo capture and save | `capturer/ImageCapturer.kt`, `capturer/ImageSaver.kt` |
 | Video | `capturer/VideoCapturer.kt`; binding in `CamConfig.startCamera` |
 | Burst exposure and timing | `NightCapturer.kt`, `NightBurst.kt`, `BurstEngine.kt`, `PhotonEngine.plan`, `VcamPlus.plan` |
+| Camera kept open in burst modes | `capturer/BurstSession.kt`, `CamConfig.startBurstSession`/`closeBurstSession`, `MainActivity.showSessionView` |
 | VcamPlus colour | `VcamPlus.frontColour`, `writeLook`, `tone`; bump `LOOK_VERSION` when constants change |
 | VcamPlus face brightness | `VcamPlus.faceLift`, `liftWeight` |
 | Sam Engine tone (VcamPlus) | `photon-core/.../SamTone.java` (curves, bump `VERSION`), `PhotonEngine.beforeEncode`, `CamConfig.samEngine` |
@@ -38,7 +40,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 | Storage | `CapturedItems.kt`, `ImageSaver.saveToMediaStore`, `obtainOutputUri`, `VideoCapturer.saveOutput` |
 | Camera lost and returned | `CamConfig.onCameraStateChanged`, `onCameraLost`, `awaitCameraReturn` |
 
-Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `SamTone`, `VcamPlus`, `ViewfinderStack`, `ViewfinderStacker`.
+Device log tags: `BurstSession`, `NightBurst`, `NightCapturer`, `PhotonEngine`, `SamTone`, `VcamPlus`, `ViewfinderStack`, `ViewfinderStacker`.
 
 ## Big files: grep, do not read whole
 
@@ -83,7 +85,8 @@ Device log tags: `NightBurst`, `NightCapturer`, `PhotonEngine`, `SamTone`, `Vcam
 - `VideoCapturer.kt`: recording, pending-file cleanup, thumbnails.
 - `LimitedRangeHlg.kt`: limited-range HLG for the video encoder.
 - `NightCapturer.kt`: Night and PhotoFoto orchestration, lens pick.
-- `NightBurst.kt`: Camera2 RAW burst.
+- `NightBurst.kt`: Camera2 RAW burst; `burstHandler` thread.
+- `BurstSession.kt`: Night/PhotoFoto Camera2 session kept open (viewfinder + RAW), lent to `NightBurst`.
 - `BurstEngine.kt`: `BurstEngine` interface, `PhotonBurstEngine`.
 - `ViewfinderStacker.kt`: viewfinder mode analyzer and shot; `VStackNative` JNI.
 

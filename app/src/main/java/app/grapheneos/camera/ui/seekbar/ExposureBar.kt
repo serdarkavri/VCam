@@ -112,8 +112,7 @@ class ExposureBar : AppCompatSeekBar {
                 Log.i("progress", progress.toString())
                 Log.i("max", max.toString())
 
-                mainActivity.camConfig.camera?.cameraControl
-                    ?.setExposureCompensationIndex(progress)
+                mainActivity.camConfig.setExposureIndex(progress)
 
                 showPanel()
 

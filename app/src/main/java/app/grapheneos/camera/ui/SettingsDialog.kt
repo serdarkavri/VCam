@@ -84,6 +84,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var naturalProcessingToggle: MaterialSwitch
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
+    var persistentSessionToggle: MaterialSwitch
     var vcamWhiteBalanceToggle: MaterialSwitch
     var samEngineToggle: MaterialSwitch
     var whiteBalanceLockToggle: MaterialSwitch
@@ -109,6 +110,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var naturalProcessingSetting: View
     private var photofotoHdrSetting: View
     private var photonLowLatencySetting: View
+    private var persistentSessionSetting: View
     private var vcamWhiteBalanceSetting: View
     private var samEngineSetting: View
     private var samsungTagsSetting: View
@@ -369,6 +371,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         naturalProcessingSetting = binding.naturalProcessingSetting
         photofotoHdrSetting = binding.photofotoHdrSetting
         photonLowLatencySetting = binding.photonLowLatencySetting
+        persistentSessionSetting = binding.persistentSessionSetting
         vcamWhiteBalanceSetting = binding.vcamWhiteBalanceSetting
         samEngineSetting = binding.samEngineSetting
         samsungTagsSetting = binding.samsungTagsSetting
@@ -545,6 +548,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.photonLowLatencySwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             photonLowLatencyToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        persistentSessionToggle = binding.persistentSessionSwitch
+        persistentSessionToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.updatePersistentSession(isChecked)
+        }
+        binding.persistentSessionSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            persistentSessionToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -766,6 +779,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         // VcamPlus always takes the quick way
         photonLowLatencySetting.visibility =
             if (camConfig.isPhotonBurst && !camConfig.vcamPlusEnabled) View.VISIBLE else View.GONE
+
+        persistentSessionSetting.visibility =
+            if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
 
         vcamWhiteBalanceSetting.visibility =
             if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE

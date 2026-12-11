@@ -2,6 +2,19 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.30.0
+
+Gece ve PhotoFoto'da kamera açık kalır: burst Vcam'in kendi Camera2 oturumundan çekilir (11.4a).
+
+- Ayar panelinde "Keep camera open" anahtarı (varsayılan kapalı), yalnız Gece/PhotoFoto'da görünür (Photon ve VcamPlus). Açıkken bu modlarda CameraX bağlanmaz: `capturer/BurstSession.kt` kamerayı Camera2 ile açar, tek oturumda vizör (4:3, en çok 1920 geniş, `MainActivity` içinde PreviewView'ın üstünde ayrı `SurfaceView`) ve RAW akışı (en büyük RAW boyutu, 6 tampon) kurar. RAW yalnız burst istendiğinde dolar.
+- Deklanşörde `NightBurst` açık oturumu ödünç alır: kamera açma, ısınma ve CameraX'in kamerayı bırakmasını bekleme yok; pozlama vizörün son karesinden (`previewExposure`), renk matrisi vizörün son geliştirilmiş karesinden. Burst istekleri vizöre de gider, vizör çekim boyunca donmaz ve kamera yeniden bağlanmaz. Burst bitince oturum geri verilir, gelen RAW kareleri atılır.
+- Zoom (sıkıştırma, zoom çubuğu, ses tuşları) `CONTROL_ZOOM_RATIO` ile, dokunarak odak ve ölçüm `CONTROL_AF_REGIONS`/`CONTROL_AE_REGIONS` + AF tetikleme ile (odak süresi ayarı geçerli, sonra sürekli odak), pozlama telafisi `CONTROL_AE_EXPOSURE_COMPENSATION` ile, beyaz dengesi seçici oturuma uygulanır.
+- Oturumun RAW'ı mantıksal kameradan, bu da yalnız vizör ana lensteyken ana lens. PhotoFoto 0.6x/3x/5x lens seçince ya da vizör 1x-2.5x dışındayken çekim eski yoldan yapılır (oturum kapanır, `NightBurst` kamerayı açar, sonra oturum yeniden açılır). Gece modu zoom kırpmasını eskisi gibi yok sayar.
+- Oturum hata verirse ya da başka uygulama kamerayı alırsa o çalışma boyunca CameraX'e dönülür; kamera bir sonraki bırakılışta (uygulama arka plana) yeniden denenir.
+- `CamConfig.isZslSupported` CameraX kamerası yokken çökmez.
+- Log `BurstSession`: "camera N streaming X ms after the open, viewfinder ..., raw ..."; `NightCapturer`: "zoom Z, burst in session" ya da "camera taken for the burst"; `NightBurst`: "PHOTO in session, preview metered ...", "N frames in X ms".
+- Cihazda doğrulanmadı (S25 Ultra testi bekliyor).
+
 ## v1.29.0
 
 Samsung'un cihazdaki kamera işleme kütüphaneleri için fizibilite testi (13.1).

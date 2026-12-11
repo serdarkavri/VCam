@@ -30,6 +30,7 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.text.util.Linkify
 import android.util.Log
+import android.util.Size
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -37,6 +38,7 @@ import android.view.PixelCopy
 import android.view.ScaleGestureDetector
 import android.view.ScaleGestureDetector.OnScaleGestureListener
 import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.View.OnTouchListener
@@ -112,6 +114,7 @@ import com.google.android.material.tabs.TabLayout
 import com.google.zxing.BarcodeFormat
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
@@ -140,6 +143,9 @@ open class MainActivity : AppCompatActivity(),
     private val cameraPermission = arrayOf(Manifest.permission.CAMERA)
 
     lateinit var previewView: PreviewView
+    // The viewfinder of a camera session of Vcam's own (BurstSession), over the PreviewView
+    private lateinit var sessionView: SurfaceView
+    private var sessionViewCallback: SurfaceHolder.Callback? = null
     lateinit var previewContainer: ConstraintLayout
     lateinit var bottomOverlay: View
 
@@ -383,7 +389,7 @@ open class MainActivity : AppCompatActivity(),
     }
 
     // The blurred still that stands in for the preview whenever the camera is not streaming.
-    private fun showPreviewTransition() {
+    fun showPreviewTransition() {
         transitionShown = true
         previewGrid.visibility = View.INVISIBLE
 
@@ -420,7 +426,9 @@ open class MainActivity : AppCompatActivity(),
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             mainOverlay.setRenderEffect(null)
         }
-        if (transitionShown && previewView.previewStreamState.value == StreamState.STREAMING) {
+        if (transitionShown && (previewView.previewStreamState.value == StreamState.STREAMING ||
+                    camConfig.burstSession?.isStreaming == true)
+        ) {
             hidePreviewTransition()
         }
     }
@@ -490,7 +498,79 @@ open class MainActivity : AppCompatActivity(),
             framePrefetchedAt = 0
             return
         }
-        lastFrame = previewView.bitmap
+        lastFrame = if (sessionView.isVisible) copySessionFrame() else previewView.bitmap
+    }
+
+    // What previewView.bitmap is for CameraX's preview: a blocking copy of the session's viewfinder
+    private fun copySessionFrame(): Bitmap? {
+        if (sessionView.width == 0 || sessionView.height == 0) return null
+        if (!sessionView.holder.surface.isValid) return null
+        val copy = createBitmap(sessionView.width, sessionView.height)
+        val handler = Handler(frameCopyLooper())
+        // The surface only holds its last buffer until the camera takes the slot back
+        repeat(FRAME_COPY_RETRIES) {
+            var result = PixelCopy.ERROR_UNKNOWN
+            val done = CountDownLatch(1)
+            try {
+                PixelCopy.request(sessionView, copy, {
+                    result = it
+                    done.countDown()
+                }, handler)
+            } catch (e: IllegalArgumentException) {
+                return null
+            }
+            if (!done.await(SESSION_FRAME_COPY_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return null
+            if (result == PixelCopy.SUCCESS) return copy
+            SystemClock.sleep(FRAME_COPY_RETRY_DELAY_MS)
+        }
+        return null
+    }
+
+    /**
+     * Shows the session's viewfinder at [size], the camera's buffer size; [onSurface] gets its
+     * surface once it has that size.
+     */
+    fun showSessionView(size: Size, onSurface: (Surface) -> Unit) {
+        sessionViewCallback?.let { sessionView.holder.removeCallback(it) }
+        var delivered = false
+        fun deliver(holder: SurfaceHolder) {
+            val frame = holder.surfaceFrame
+            if (delivered || !holder.surface.isValid ||
+                frame.width() != size.width || frame.height() != size.height
+            ) {
+                return
+            }
+            delivered = true
+            onSurface(holder.surface)
+        }
+        val callback = object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {}
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+                deliver(holder)
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {}
+        }
+        sessionViewCallback = callback
+        sessionView.holder.addCallback(callback)
+        sessionView.holder.setFixedSize(size.width, size.height)
+        sessionView.visibility = View.VISIBLE
+        deliver(sessionView.holder)
+    }
+
+    fun hideSessionView() {
+        sessionViewCallback?.let { sessionView.holder.removeCallback(it) }
+        sessionViewCallback = null
+        sessionView.visibility = View.GONE
+    }
+
+    /** The camera's first frame is on the screen, from CameraX or from a session of Vcam's own. */
+    fun onPreviewStreaming() {
+        hidePreviewTransition()
+        cdTimer.hideRemaining()
+        camConfig.reloadSettings()
+
+        restartRecordingIfPermissionsWasUnavailable()
     }
 
     // Starts a copy of the preview for [updateLastFrame] to pick up. previewView.bitmap blocks the
@@ -501,7 +581,8 @@ open class MainActivity : AppCompatActivity(),
         if (frameCopyPending || hasFreshPrefetch()) return
         if (previewView.width == 0 || previewView.height == 0) return
 
-        val surfaceView = previewView.getChildAt(0) as? SurfaceView ?: run {
+        val surfaceView = sessionView.takeIf { it.isVisible }
+            ?: previewView.getChildAt(0) as? SurfaceView ?: run {
             // PreviewView falls back to a TextureView on hardware that cannot take a SurfaceView,
             // and then there is no surface here to copy the preview out of.
             if (!loggedMissingSurfaceView) {
@@ -868,6 +949,10 @@ open class MainActivity : AppCompatActivity(),
         previewLoader = binding.previewLoading
         imagePreview = binding.imagePreview
         previewView = binding.preview
+        sessionView = binding.sessionPreview
+        // Above the PreviewView's own surface, which holds CameraX's last frame. Only takes effect
+        // before the window is attached.
+        sessionView.setZOrderMediaOverlay(true)
         previewView.scaleType = PreviewView.ScaleType.FIT_START
         // The window whose brightness a front camera screen flash raises
         previewView.setScreenFlashWindow(window)
@@ -890,12 +975,9 @@ open class MainActivity : AppCompatActivity(),
         timerView = binding.timer
         previewView.previewStreamState.observe(this) { state: StreamState ->
             if (state == StreamState.STREAMING) {
-                hidePreviewTransition()
-                cdTimer.hideRemaining()
-                camConfig.reloadSettings()
-
-                restartRecordingIfPermissionsWasUnavailable()
-            } else {
+                onPreviewStreaming()
+            } else if (camConfig.burstSession?.isStreaming != true) {
+                // Unbinding CameraX for a session of Vcam's own reports its preview as idle
                 showPreviewTransition()
             }
         }
@@ -1492,22 +1574,30 @@ open class MainActivity : AppCompatActivity(),
             val x = event.x
             val y = event.y
 
-            val autoFocusPoint = previewView.meteringPointFactory.createPoint(x, y)
             animateFocusRing(x, y)
-
-            val focusBuilder = FocusMeteringAction.Builder(autoFocusPoint)
 
             if (!camConfig.isVideoMode) {
                 camConfig.mPlayer.playFocusStartSound()
             }
 
-            if (camConfig.focusTimeout == 0L) {
-                focusBuilder.disableAutoCancel()
+            val session = camConfig.burstSession
+            if (session != null) {
+                session.focusAt(
+                    x, y, previewView.width, previewView.height,
+                    TimeUnit.SECONDS.toMillis(camConfig.focusTimeout),
+                )
             } else {
-                focusBuilder.setAutoCancelDuration(camConfig.focusTimeout, TimeUnit.SECONDS)
-            }
+                val autoFocusPoint = previewView.meteringPointFactory.createPoint(x, y)
+                val focusBuilder = FocusMeteringAction.Builder(autoFocusPoint)
 
-            camConfig.camera!!.cameraControl.startFocusAndMetering(focusBuilder.build())
+                if (camConfig.focusTimeout == 0L) {
+                    focusBuilder.disableAutoCancel()
+                } else {
+                    focusBuilder.setAutoCancelDuration(camConfig.focusTimeout, TimeUnit.SECONDS)
+                }
+
+                camConfig.camera?.cameraControl?.startFocusAndMetering(focusBuilder.build())
+            }
 
             exposureBar.showPanel()
             zoomBar.showPanel()
@@ -1523,7 +1613,7 @@ open class MainActivity : AppCompatActivity(),
         if (zoomState != null) {
             scale = zoomState.zoomRatio * detector.scaleFactor
         }
-        camConfig.camera!!.cameraControl.setZoomRatio(scale)
+        camConfig.setZoomRatio(scale)
         return true
     }
 
@@ -1563,6 +1653,7 @@ open class MainActivity : AppCompatActivity(),
         }
 
         camConfig.imageCapture?.targetRotation = tr
+        camConfig.photoRotation = tr
         camConfig.videoCapture?.targetRotation = tr
         camConfig.iAnalyzer?.targetRotation = tr
 
@@ -1625,6 +1716,7 @@ open class MainActivity : AppCompatActivity(),
         // One preview frame at 30fps, the wait for the camera to fill the surface again.
         private const val FRAME_COPY_RETRY_DELAY_MS = 33L
         private const val FRAME_COPY_RETRIES = 3
+        private const val SESSION_FRAME_COPY_TIMEOUT_MS = 200L
     }
 
     override fun onDown(e: MotionEvent): Boolean {

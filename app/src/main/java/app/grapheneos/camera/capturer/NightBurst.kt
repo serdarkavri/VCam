@@ -47,6 +47,9 @@ private const val TIMEOUT_MS = 15_000L
  * still open, so that processing can start at once, and [onClosed] follows when it is closed; an
  * error is reported with the camera already closed. [close] may be called from any thread and
  * returns with the camera closed.
+ *
+ * With [openSession] the burst borrows a camera Vcam keeps open ([BurstSession]) instead: no open,
+ * no warm-up, the viewfinder streams on through the burst, and "closed" means given back.
  */
 class NightBurst<F>(
     // Plans the burst and keeps its frames
@@ -74,7 +77,10 @@ class NightBurst<F>(
     private val onShot: (List<F>, TotalCaptureResult, CaptureRequest?, CaptureResult?) -> Unit,
     private val onClosed: () -> Unit,
     private val onError: (Exception) -> Unit,
+    // A camera already open and streaming, metered by its viewfinder
+    private val openSession: BurstSession? = null,
 ) {
+    private val handler = burstHandler
     private var closed = false
     private var device: CameraDevice? = null
     private var rawReader: ImageReader? = null
@@ -96,9 +102,18 @@ class NightBurst<F>(
         guard { throw IllegalStateException("The camera did not deliver the burst in time") }
     }
 
+    // The session going away under the burst fails it
+    private val borrower = BurstSession.Borrower { cause ->
+        guard { throw IllegalStateException("The camera session closed", cause) }
+    }
+
     @SuppressLint("MissingPermission")
     fun start(manager: CameraManager) {
         handler.postDelayed(timeout, TIMEOUT_MS)
+        if (openSession != null) {
+            handler.post { guard { shootBorrowed(openSession) } }
+            return
+        }
         handler.post {
             guard { manager.openCamera(cameraId, deviceCallback, handler) }
         }
@@ -109,10 +124,15 @@ class NightBurst<F>(
         if (closed) return
         closed = true
         handler.removeCallbacks(timeout)
-        runCatching { device?.close() }
+        if (openSession != null) {
+            // The camera and its reader are the session's
+            openSession.giveBack(borrower)
+        } else {
+            runCatching { device?.close() }
+            rawReader?.close()
+            warmUpReader?.close()
+        }
         device = null
-        rawReader?.close()
-        warmUpReader?.close()
         frames.forEach { engine.release(it) }
         frames.clear()
     }
@@ -185,6 +205,15 @@ class NightBurst<F>(
                 callback,
             )
         )
+    }
+
+    private fun shootBorrowed(open: BurstSession) {
+        val borrowed = checkNotNull(open.borrow(borrower)) { "The camera session is not streaming" }
+        device = borrowed.device
+        rawReader = borrowed.raw
+        borrowed.raw.setOnImageAvailableListener({ guard { takeImage(it) } }, handler)
+        developed = open.developed
+        shoot(borrowed.session, borrowed.result)
     }
 
     private fun output(surface: Surface) = OutputConfiguration(surface).apply {
@@ -279,7 +308,7 @@ class NightBurst<F>(
             style, characteristics, zoom, meteredTimeNs, meteredIso, maxFrames, bracketing,
         )
         Log.d(
-            TAG, "$style after $warmUpFrames frames " +
+            TAG, "$style " + (if (openSession != null) "in session, " else "after $warmUpFrames frames ") +
                     (if (previewExposure != null) "preview metered" else "metered") +
                     " $meteredTimeNs ns ISO $meteredIso, " +
                     "burst ${plan.frames} x ${plan.timeNs} ns ISO ${plan.iso}" +
@@ -295,6 +324,7 @@ class NightBurst<F>(
             set(CaptureRequest.SENSOR_FRAME_DURATION, timeNs)
             // One white balance for every frame of the merge
             set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            openSession?.addViewfinder(this)
             // A lens the preview was not on focused itself while warming up: hold that focus
             val focused = lens.get(CaptureResult.LENS_FOCUS_DISTANCE)
             val focusable = (characteristics.get(
@@ -344,6 +374,8 @@ class NightBurst<F>(
             target: Surface,
             frameNumber: Long,
         ) = guard {
+            // A viewfinder frame lost in a session's burst is no RAW frame lost
+            if (target != rawReader?.surface) return@guard
             Log.w(TAG, "lost the image of frame $frameNumber")
             lostImages++
             finishIfComplete()
@@ -417,7 +449,7 @@ class NightBurst<F>(
         null
     }
 
-    private companion object {
-        val handler by lazy { Handler(HandlerThread(TAG).apply { start() }.looper) }
-    }
 }
+
+/** The thread every burst and [BurstSession] does its camera work on. */
+internal val burstHandler: Handler by lazy { Handler(HandlerThread(TAG).apply { start() }.looper) }

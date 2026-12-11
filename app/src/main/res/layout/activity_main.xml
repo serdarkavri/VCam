@@ -35,6 +35,17 @@
                     app:layout_constraintStart_toStartOf="parent"
                     app:layout_constraintEnd_toEndOf="parent"/>
 
+                <!-- Night and PhotoFoto viewfinder of a camera session Vcam keeps open itself -->
+                <SurfaceView
+                    android:id="@+id/session_preview"
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:visibility="gone"
+                    app:layout_constraintTop_toTopOf="@id/preview"
+                    app:layout_constraintStart_toStartOf="@id/preview"
+                    app:layout_constraintEnd_toEndOf="@id/preview"
+                    app:layout_constraintBottom_toBottomOf="@id/preview" />
+
                 <app.grapheneos.camera.ui.QROverlay
                     android:id="@+id/qr_overlay"
                     android:layout_width="0dp"
