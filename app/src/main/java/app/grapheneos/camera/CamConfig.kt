@@ -41,6 +41,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.MirrorMode
 import androidx.camera.core.Preview
+import androidx.camera.core.LowLightBoostState
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.TorchState
 import androidx.camera.core.UseCase
@@ -134,6 +135,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SAM_ENGINE = "sam_engine"
             const val SAMSUNG_TAGS = "samsung_tags"
             const val SEAMLESS_SWITCH = "seamless_switch"
+            const val LOW_LIGHT_BOOST = "low_light_boost"
             const val PHOTON_ENGINE = "photon_engine"
             const val VCAM_PLUS = "vcam_plus_engine"
             const val HDR_VIDEO = "hdr_video"
@@ -196,6 +198,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val SAM_ENGINE = false
             const val SAMSUNG_TAGS = false
             const val SEAMLESS_SWITCH = false
+            const val LOW_LIGHT_BOOST = false
             const val PHOTON_ENGINE = true
             const val VCAM_PLUS = false
 
@@ -450,6 +453,8 @@ class CamConfig(private val mActivity: MainActivity) {
         set(value) {
             field = if (isFlashAvailable) {
                 camera?.cameraControl?.enableTorch(value)
+                // The torch turns low light boost off, and turning it off does not bring it back
+                if (!value) applyLowLightBoost()
                 value
             } else {
                 false
@@ -645,6 +650,58 @@ class CamConfig(private val mActivity: MainActivity) {
 
             mActivity.settingsDialog.seamlessSwitchToggle.isChecked = value
         }
+
+    // Brighter preview and video in low light: the camera's own boost (Android 15+,
+    // CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY), applied after each bind
+    var lowLightBoost: Boolean
+        get() {
+            return mActivity.settingsDialog.lowLightBoostToggle.isChecked
+        }
+        set(value) {
+            commonPref.edit {
+                putBoolean(SettingValues.Key.LOW_LIGHT_BOOST, value)
+            }
+
+            mActivity.settingsDialog.lowLightBoostToggle.isChecked = value
+        }
+
+    // A burst meters from the preview, and viewfinder mode's frames are its photo: both keep the
+    // camera's plain exposure
+    val isLowLightBoostOffered: Boolean
+        get() = !isPhotonBurst && !isViewfinderMode &&
+                camera?.cameraInfo?.isLowLightBoostSupported == true
+
+    private var lowLightBoostSource: LiveData<Int>? = null
+
+    private val lowLightBoostObserver = Observer<Int> { state ->
+        val name = when (state) {
+            LowLightBoostState.ACTIVE -> "active"
+            LowLightBoostState.INACTIVE -> "inactive"
+            else -> "off"
+        }
+        Log.i(TAG, "Low light boost $name")
+    }
+
+    fun applyLowLightBoost() {
+        val camera = camera ?: return
+        if (!camera.cameraInfo.isLowLightBoostSupported) return
+        val enable = lowLightBoost && isLowLightBoostOffered
+
+        lowLightBoostSource?.removeObserver(lowLightBoostObserver)
+        lowLightBoostSource = camera.cameraInfo.lowLightBoostState.also {
+            it.observe(mActivity, lowLightBoostObserver)
+        }
+
+        val future = camera.cameraControl.enableLowLightBoostAsync(enable)
+        future.addListener({
+            try {
+                future.get()
+            } catch (exception: Exception) {
+                // Refused when the session runs above 30 fps, or replaced by a newer request
+                Log.w(TAG, "Low light boost $enable not applied", exception)
+            }
+        }, ContextCompat.getMainExecutor(mActivity))
+    }
 
     // The photo aspect ratio the user picked, whatever mode is current
     val photoAspectRatio: Int
@@ -1453,6 +1510,11 @@ class CamConfig(private val mActivity: MainActivity) {
         seamlessSwitch = commonPref.getBoolean(
             SettingValues.Key.SEAMLESS_SWITCH,
             SettingValues.Default.SEAMLESS_SWITCH
+        )
+
+        lowLightBoost = commonPref.getBoolean(
+            SettingValues.Key.LOW_LIGHT_BOOST,
+            SettingValues.Default.LOW_LIGHT_BOOST
         )
 
         hdrVideo = commonPref.getBoolean(
@@ -2669,6 +2731,7 @@ class CamConfig(private val mActivity: MainActivity) {
             whiteBalanceLock = false
             captureLock = false
             applyColorSettings()
+            applyLowLightBoost()
             if (isViewfinderMode) {
                 // What the camera offers against what CameraX chose for the analysis stream
                 val largestYuv = camera?.let { Camera2CameraInfo.from(it.cameraInfo) }

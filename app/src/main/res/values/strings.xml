@@ -54,6 +54,7 @@
     <string name="enable_eis">Enable EIS</string>
     <string name="ultra_hdr">Ultra HDR</string>
     <string name="seamless_switch">Seamless photo/video switch</string>
+    <string name="low_light_boost">Low light boost</string>
     <string name="seamless_switch_16_9">Photos are now 16:9: photo and video share one camera session.</string>
     <string name="white_balance">White balance</string>
     <string name="white_balance_lock">Lock white balance</string>

@@ -78,6 +78,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var enableEISToggle: MaterialSwitch
     var ultraHdrToggle: MaterialSwitch
     var seamlessSwitchToggle: MaterialSwitch
+    var lowLightBoostToggle: MaterialSwitch
     var naturalProcessingToggle: MaterialSwitch
     var photofotoHdrToggle: MaterialSwitch
     var photonLowLatencyToggle: MaterialSwitch
@@ -98,6 +99,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var enableEISSetting: View
     private var ultraHdrSetting: View
     private var seamlessSwitchSetting: View
+    private var lowLightBoostSetting: View
     private var whiteBalanceSetting: View
     private var whiteBalanceLockSetting: View
     private var naturalProcessingSetting: View
@@ -355,6 +357,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         enableEISSetting = binding.enableEisSetting
         ultraHdrSetting = binding.ultraHdrSetting
         seamlessSwitchSetting = binding.seamlessSetting
+        lowLightBoostSetting = binding.lowLightBoostSetting
         whiteBalanceSetting = binding.whiteBalanceSetting
         whiteBalanceLockSetting = binding.whiteBalanceLockSetting
         naturalProcessingSetting = binding.naturalProcessingSetting
@@ -473,6 +476,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.seamlessSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             seamlessSwitchToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        lowLightBoostToggle = binding.lowLightBoostSwitch
+        lowLightBoostToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.lowLightBoost = isChecked
+            camConfig.applyLowLightBoost()
+        }
+        binding.lowLightBoostSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            lowLightBoostToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -691,6 +705,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         seamlessSwitchSetting.visibility =
             if (camConfig.isSeamlessSwitchOffered) View.VISIBLE else View.GONE
+
+        lowLightBoostSetting.visibility =
+            if (camConfig.isLowLightBoostOffered) View.VISIBLE else View.GONE
 
         whiteBalanceSetting.visibility =
             if (camConfig.isPhotoColorAdjustable) View.VISIBLE else View.GONE
