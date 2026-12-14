@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.32.0
+
+Sam Engine v3: çift ton eğrisi çakışması kaldırıldı, parlak alan renk koruması, ISO duyarlı sönümleme ve `samfit` EXIF/doku analizi eklendi.
+
+- Tek ton kaynağı (`VcamPlus.writeLook`): Sam Engine açıkken `VcamPlus` kendi ton eğrisini (`FRONT_TONE`/`REAR_TONE`) atlar; arka kamerada ek post-LUT kullanılmaz, ön kamerada yalnız `frontColour` ve yüz kaldırma (`faceLift`) kalır.
+- Parlak alan renk koruması (`SamTone` v3): kazanç kanallardan birini 255'in üzerine çıkardığında kanalları ayrı ayrı kesmek yerine piksel hedef parlaklığına (`yOut`) doğru çekilir; parlak gökyüzü ve ciltte ton kayması önlenir.
+- ISO duyarlı sönümleme (`SamTone.strengthForIso`, Faz 12.4 başlangıcı): ISO ≤ 400'de eğri tam güçte (`1.0`), ISO 400→3200 arasında logaritmik olarak `0.35`'e iner; yüksek ISO'da gölge gürültüsünün büyümesi engellenir. Rapor EXIF açıklamasında `SamTone=` satırıyla yazılır, EXIF Software `VcamPlus Sam 3`.
+- `SamsungColour.end()`: `PhotonEngine.process` sonunda (`finally`) çekim matrisleri temizlenir.
+- `tools/samfit/samfit.cpp`: JPEG EXIF'ten `ISO`, pozlama süresi ve `Software` bilgisini okur; düz yamalarda yüksek geçiren gürültü ve ortak kenarlarda keskinlik oranı (`texture`) raporlar (Faz 12.5 ölçüm altyapısı).
+- Cihaz testi bekliyor.
+
 ## v1.31.1
 
 "NPU denoise test" düzeltildi.

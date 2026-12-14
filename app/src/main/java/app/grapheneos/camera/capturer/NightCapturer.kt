@@ -503,6 +503,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
             val notes = listOfNotNull(
                 PhotonEngine.colourSource()?.let { "Colour=$it" },
                 PhotonEngine.colourReport()?.let { "ViewfinderColour=$it" },
+                PhotonEngine.toneReport()?.let { "SamTone=$it" },
             )
             if (notes.isNotEmpty()) shot.saver.descriptionNote = notes.joinToString("\n ")
             shot.saver.saveRenderedJpeg(bytes)

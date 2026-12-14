@@ -87,6 +87,12 @@ public final class SamsungColour {
                 + ", matrix " + matrixOfShot);
     }
 
+    /** Clears per-shot matrices after processing finishes; [source] stays readable for EXIF. */
+    static void end() {
+        neutralOfShot = null;
+        matrixOfShot = null;
+    }
+
     /** Which colour the last photo was developed with, or null when it was Photon's as usual. */
     static String source() {
         return source;

@@ -156,8 +156,12 @@ public final class PhotonEngine {
     private static Bitmap viewfinderOfShot;
     // Sam Engine's tone curve for the photo being processed, or null. PROCESSING_LOCK only.
     private static SamTone toneOfShot;
+    // Shot ISO for Sam Engine's low-light attenuation. PROCESSING_LOCK only.
+    private static int isoOfShot;
     // What the viewfinder colour match did to the last photo, or null
     private static volatile String colourReport;
+    // What Sam Engine's tone curve did to the last photo, or null
+    private static volatile String toneReport;
 
     /** Which camera colour the photo [process] last returned was developed with, or null. */
     public static String colourSource() {
@@ -167,6 +171,11 @@ public final class PhotonEngine {
     /** What the viewfinder colour match did to the photo [process] last returned, or null. */
     public static String colourReport() {
         return colourReport;
+    }
+
+    /** What Sam Engine's tone curve did to the photo [process] last returned, or null. */
+    public static String toneReport() {
+        return toneReport;
     }
 
     /**
@@ -196,9 +205,10 @@ public final class PhotonEngine {
         }
         if (tone != null) {
             try {
-                tone.apply(pixels, rendered.width(), rendered.height());
+                toneReport = tone.apply(pixels, rendered.width(), rendered.height(), isoOfShot);
             } catch (RuntimeException e) {
                 Log.w(TAG, "photo kept its own tone", e);
+                toneReport = "failed: " + e;
             }
         }
     }
@@ -537,13 +547,17 @@ public final class PhotonEngine {
             if (burst.vcamPlus) {
                 int lift = front ? VcamPlus.faceLift(burst.characteristics, burst.result,
                         burst.frames.get(0).image) : 0;
-                look = VcamPlus.writeLook(context, front, lift);
+                look = VcamPlus.writeLook(context, front, lift, !burst.samTone);
             }
             VcamPlus.select(context, look);
             viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
             colourReport = null;
+            toneReport = null;
             SamsungColour.begin(burst.vcamPlus, burst.result, burst.developed);
             toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
+            Integer iso = burst.result != null
+                    ? burst.result.get(CaptureResult.SENSOR_SENSITIVITY) : null;
+            isoOfShot = iso != null ? iso : 0;
 
             ArrayList<ImageFrame> frames = new ArrayList<>();
             HashMap<Long, Double> exposures = new HashMap<>();
@@ -561,6 +575,8 @@ public final class PhotonEngine {
             } finally {
                 viewfinderOfShot = null;
                 toneOfShot = null;
+                isoOfShot = 0;
+                SamsungColour.end();
                 for (ImageFrame frame : frames) {
                     if (frame.buffer != null) frame.close();
                 }

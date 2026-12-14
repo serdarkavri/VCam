@@ -6,23 +6,25 @@ import android.util.Log;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.util.Locale;
 import java.util.stream.IntStream;
 
 /**
- * Sam Engine (ROADMAP Faz 12.3): the tone of the stock Samsung camera, one curve per camera side.
- * The curves come from tools/samfit, which compares photos of the same scene taken with the
+ * Sam Engine (ROADMAP Faz 12.3/12.4): the tone of the stock Samsung camera, one curve per camera
+ * side. The curves come from tools/samfit, which compares photos of the same scene taken with the
  * Samsung camera and with Vcam (docs/sam-engine.md). Only photos are compared, no Samsung code.
  * <p>
  * Like samfit's model, a pixel's luma (BT.601 weights on the 8-bit sRGB values) goes through the
  * curve and all three channels are scaled by the same gain, so brightness changes and hue stays.
- * The measured points are smoothed first (see {@link #smoothed}), then joined by a monotone cubic
- * from black to white, so the curve has no corners that could show as bands in smooth gradients.
+ * Highlights that would push a channel past 255 pull smoothly towards the pixel's target luma
+ * instead of clipping channels independently and shifting hue. At high ISO the curve's offset from
+ * the diagonal attenuates smoothly so low-light merge noise is not amplified.
  */
 public final class SamTone {
     private static final String TAG = "SamTone";
 
-    /** Bumped whenever a curve changes; the photo's EXIF Software tag carries it. */
-    public static final int VERSION = 2;
+    /** Bumped whenever a curve or its application changes; the photo's EXIF Software tag carries it. */
+    public static final int VERSION = 3;
 
     // Vcam luma to Samsung luma, after white balance (samfit fit, 2026-12-11). Front: 3 warm lamp
     // scenes and 1 dim room at ISO ~900; a dim room whose Samsung photo is darker at every tone
@@ -41,6 +43,16 @@ public final class SamTone {
     private static final int STEPS = 255 * 4;
     // Gains in 12-bit fixed point
     private static final int GAIN_BITS = 12;
+    private static final int GAIN_ONE = 1 << GAIN_BITS;
+    private static final int GAIN_HALF = 1 << (GAIN_BITS - 1);
+
+    // ISO-adaptive attenuation (Faz 12.4): full curve up to ISO_FULL, tapering linearly in log2(ISO)
+    // down to MIN_STRENGTH at ISO_MIN so dim scenes stay natural without amplifying noise.
+    private static final int ISO_FULL = 400;
+    private static final int ISO_MIN = 3200;
+    private static final float MIN_STRENGTH = 0.35f;
+    private static final double LOG_ISO_FULL = Math.log(ISO_FULL);
+    private static final double LOG_ISO_SPAN = Math.log(ISO_MIN) - LOG_ISO_FULL;
 
     private static SamTone front;
     private static SamTone back;
@@ -61,13 +73,13 @@ public final class SamTone {
         ys[ys.length - 1] = 255;
         float[] slopes = slopes(xs, ys);
         // Black stays black whatever the gain
-        gain[0] = 1 << GAIN_BITS;
+        gain[0] = GAIN_ONE;
         int segment = 0;
         for (int i = 1; i <= STEPS; i++) {
             float x = i / 4f;
             while (segment < xs.length - 2 && x > xs[segment + 1]) segment++;
             float y = hermite(xs, ys, slopes, segment, x);
-            gain[i] = Math.round(y / x * (1 << GAIN_BITS));
+            gain[i] = Math.round(y / x * GAIN_ONE);
         }
     }
 
@@ -81,13 +93,28 @@ public final class SamTone {
         return back;
     }
 
-    /** Applies the curve in place to RGBA_8888 pixels, row by row without padding. */
-    void apply(ByteBuffer pixels, int width, int height) {
+    /** Curve strength in [MIN_STRENGTH, 1] for the shot's ISO (1 when ISO is unknown or <= ISO_FULL). */
+    static float strengthForIso(int iso) {
+        if (iso <= ISO_FULL) return 1f;
+        if (iso >= ISO_MIN) return MIN_STRENGTH;
+        float t = (float) ((Math.log(iso) - LOG_ISO_FULL) / LOG_ISO_SPAN);
+        return 1f - t * (1f - MIN_STRENGTH);
+    }
+
+    /**
+     * Applies the curve in place to RGBA_8888 pixels, row by row without padding.
+     *
+     * @param iso shot ISO for low-light attenuation, or 0 if unknown
+     * @return concise report for EXIF ImageDescription
+     */
+    String apply(ByteBuffer pixels, int width, int height, int iso) {
         long start = SystemClock.elapsedRealtime();
         IntBuffer photo = pixels.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
         if (photo.capacity() < width * height) {
             throw new IllegalArgumentException("Rendered photo smaller than " + width + "x" + height);
         }
+        float strength = strengthForIso(iso);
+        int[] activeGain = tableForStrength(strength);
         int bands = Math.max(1, Runtime.getRuntime().availableProcessors());
         IntStream.range(0, bands).parallel().forEach(band -> {
             IntBuffer rows = photo.duplicate();
@@ -102,18 +129,49 @@ public final class SamTone {
                     int g = p >>> 8 & 255;
                     int b = p >>> 16 & 255;
                     // 0.299, 0.587, 0.114 in 14 bits, then luma times 4
-                    int k = gain[(r * 4899 + g * 9617 + b * 1868 + 2048) >> 12];
+                    int luma4 = (r * 4899 + g * 9617 + b * 1868 + 2048) >> 12;
+                    int k = activeGain[luma4];
+                    int rOut = (r * k + GAIN_HALF) >> GAIN_BITS;
+                    int gOut = (g * k + GAIN_HALF) >> GAIN_BITS;
+                    int bOut = (b * k + GAIN_HALF) >> GAIN_BITS;
+                    int highest = Math.max(rOut, Math.max(gOut, bOut));
+                    if (highest > 255) {
+                        // Pull towards the pixel's target luma so hue stays intact instead of clipping
+                        int yOut = Math.min(255, (luma4 * k + (1 << (GAIN_BITS + 1))) >> (GAIN_BITS + 2));
+                        if (yOut >= 255) {
+                            rOut = 255;
+                            gOut = 255;
+                            bOut = 255;
+                        } else {
+                            float keep = (float) (255 - yOut) / (highest - yOut);
+                            rOut = clamp8(yOut + Math.round(keep * (rOut - yOut)));
+                            gOut = clamp8(yOut + Math.round(keep * (gOut - yOut)));
+                            bOut = clamp8(yOut + Math.round(keep * (bOut - yOut)));
+                        }
+                    }
                     line[x] = p & 0xFF000000
-                            | scaled(b, k) << 16
-                            | scaled(g, k) << 8
-                            | scaled(r, k);
+                            | bOut << 16
+                            | gOut << 8
+                            | rOut;
                 }
                 rows.position(y * width);
                 rows.put(line);
             }
         });
-        Log.i(TAG, side + " curve v" + VERSION + ", "
-                + (SystemClock.elapsedRealtime() - start) + " ms");
+        String report = String.format(Locale.US, "%s v%d, iso %d, strength %.2f, %d ms",
+                side, VERSION, iso, strength, SystemClock.elapsedRealtime() - start);
+        Log.i(TAG, report);
+        return report;
+    }
+
+    private int[] tableForStrength(float strength) {
+        if (strength >= 0.999f) return gain;
+        int[] scaled = new int[STEPS + 1];
+        scaled[0] = GAIN_ONE;
+        for (int i = 1; i <= STEPS; i++) {
+            scaled[i] = GAIN_ONE + Math.round(strength * (gain[i] - GAIN_ONE));
+        }
+        return scaled;
     }
 
     /**
@@ -137,8 +195,8 @@ public final class SamTone {
         return out;
     }
 
-    private static int scaled(int channel, int gain) {
-        return Math.min(255, (channel * gain + (1 << (GAIN_BITS - 1))) >> GAIN_BITS);
+    private static int clamp8(int value) {
+        return Math.max(0, Math.min(255, value));
     }
 
     // Slopes at the points that keep each piece monotone (Fritsch and Carlson, with the weighted

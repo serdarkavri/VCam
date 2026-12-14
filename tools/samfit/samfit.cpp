@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 // jpeglib.h needs FILE and size_t declared before it
@@ -59,9 +60,16 @@ void onJpegError(j_common_ptr info) {
     longjmp(reinterpret_cast<JpegError*>(info->err)->jump, 1);
 }
 
-// The orientation tag of an APP1 Exif block, 0 when the block is not Exif
-int exifOrientation(const uint8_t* d, unsigned n) {
-    if (n < 14 || memcmp(d, "Exif\0\0", 6) != 0) return 0;
+struct ExifMeta {
+    int orientation = 1;
+    int iso = 0;
+    double exposureSec = 0.0;
+    std::string software;
+};
+
+// Parses orientation, software, ISO and exposure time from an APP1 Exif block
+bool parseExif(const uint8_t* d, unsigned n, ExifMeta& meta) {
+    if (n < 14 || memcmp(d, "Exif\0\0", 6) != 0) return false;
     const uint8_t* t = d + 6;
     const unsigned len = n - 6;
     const bool le = t[0] == 'I';
@@ -76,18 +84,50 @@ int exifOrientation(const uint8_t* d, unsigned n) {
     };
     const unsigned ifd = u32(4);
     const unsigned count = u16(ifd);
+    unsigned exifIfd = 0;
     for (unsigned i = 0; i < count; i++) {
         const unsigned e = ifd + 2 + i * 12;
         if (e + 12 > len) break;
-        if (u16(e) == 0x0112) {
+        const unsigned tag = u16(e);
+        if (tag == 0x0112) {
             const unsigned o = u16(e + 8);
-            return o >= 1 && o <= 8 ? int(o) : 1;
+            meta.orientation = o >= 1 && o <= 8 ? int(o) : 1;
+        } else if (tag == 0x0131) {
+            const unsigned cnt = u32(e + 4);
+            const unsigned off = cnt <= 4 ? e + 8 : u32(e + 8);
+            if (cnt > 0 && off + cnt <= len) {
+                meta.software.assign(reinterpret_cast<const char*>(t + off), cnt);
+                while (!meta.software.empty() &&
+                       (meta.software.back() == '\0' || meta.software.back() == ' ')) {
+                    meta.software.pop_back();
+                }
+            }
+        } else if (tag == 0x8769) {
+            exifIfd = u32(e + 8);
         }
     }
-    return 1;
+    if (exifIfd > 0 && exifIfd + 2 <= len) {
+        const unsigned ecount = u16(exifIfd);
+        for (unsigned i = 0; i < ecount; i++) {
+            const unsigned e = exifIfd + 2 + i * 12;
+            if (e + 12 > len) break;
+            const unsigned tag = u16(e);
+            if (tag == 0x8827) {
+                meta.iso = int(u16(e + 8));
+            } else if (tag == 0x829A) {
+                const unsigned off = u32(e + 8);
+                if (off + 8 <= len) {
+                    const unsigned num = u32(off);
+                    const unsigned den = u32(off + 4);
+                    if (den > 0) meta.exposureSec = double(num) / double(den);
+                }
+            }
+        }
+    }
+    return true;
 }
 
-bool readJpeg(const char* path, Rgb& out, int& orientation, int& fullW, int& fullH) {
+bool readJpeg(const char* path, Rgb& out, ExifMeta& meta, int& fullW, int& fullH) {
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     jpeg_decompress_struct info;
@@ -103,13 +143,9 @@ bool readJpeg(const char* path, Rgb& out, int& orientation, int& fullW, int& ful
     jpeg_stdio_src(&info, f);
     jpeg_save_markers(&info, JPEG_APP0 + 1, 0xffff);
     jpeg_read_header(&info, TRUE);
-    orientation = 1;
+    meta = ExifMeta{};
     for (jpeg_saved_marker_ptr m = info.marker_list; m; m = m->next) {
-        const int o = exifOrientation(m->data, m->data_length);
-        if (o) {
-            orientation = o;
-            break;
-        }
+        if (parseExif(m->data, m->data_length, meta)) break;
     }
     fullW = int(info.image_width);
     fullH = int(info.image_height);
@@ -890,6 +926,55 @@ int fitMain(int count, char** paths) {
     return 0;
 }
 
+// Faz 12.5: compares flat-patch high-pass noise and edge sharpness on the aligned overlap
+void reportTexture(const Rgb& s, const Rgb& warped, const std::vector<uint8_t>& inside,
+                   const std::vector<Patch>& ps) {
+    auto lumaAt = [](const Rgb& im, int x, int y) { return luma(im.at(x, y)); };
+    double ns2 = 0, nv2 = 0;
+    size_t nFlat = 0;
+    for (const Patch& p : ps) {
+        if (p.moved) continue;
+        for (int y = std::max(1, p.y + 1); y < std::min(s.h - 1, p.y + BLOCK - 1); y++) {
+            for (int x = std::max(1, p.x + 1); x < std::min(s.w - 1, p.x + BLOCK - 1); x++) {
+                if (!inside[size_t(y) * s.w + x]) continue;
+                float ms = 0, mv = 0;
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        ms += lumaAt(s, x + dx, y + dy);
+                        mv += lumaAt(warped, x + dx, y + dy);
+                    }
+                }
+                const float ds = lumaAt(s, x, y) - ms / 9.f;
+                const float dv = lumaAt(warped, x, y) - mv / 9.f;
+                ns2 += ds * ds;
+                nv2 += dv * dv;
+                nFlat++;
+            }
+        }
+    }
+    std::vector<float> es, ev;
+    for (int y = 2; y < s.h - 2; y += 2) {
+        for (int x = 2; x < s.w - 2; x += 2) {
+            if (!inside[size_t(y) * s.w + x]) continue;
+            const float gsx = lumaAt(s, x + 1, y) - lumaAt(s, x - 1, y);
+            const float gsy = lumaAt(s, x, y + 1) - lumaAt(s, x, y - 1);
+            const float gs = std::sqrt(gsx * gsx + gsy * gsy);
+            if (gs < 18.f) continue;
+            const float gvx = lumaAt(warped, x + 1, y) - lumaAt(warped, x - 1, y);
+            const float gvy = lumaAt(warped, x, y + 1) - lumaAt(warped, x, y - 1);
+            es.push_back(gs);
+            ev.push_back(std::sqrt(gvx * gvx + gvy * gvy));
+        }
+    }
+    const double noiseS = nFlat > 0 ? std::sqrt(ns2 / nFlat) : 0.0;
+    const double noiseV = nFlat > 0 ? std::sqrt(nv2 / nFlat) : 0.0;
+    const float edgeS = es.empty() ? 0.f : median(es);
+    const float edgeV = ev.empty() ? 0.f : median(ev);
+    printf("texture  noise vcam %.2f samsung %.2f (%.2fx)  edge vcam %.1f samsung %.1f (%.2fx)\n",
+           noiseV, noiseS, noiseV > 1e-4 ? noiseS / noiseV : 0.0,
+           edgeV, edgeS, edgeV > 1e-4 ? edgeS / edgeV : 0.0);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -913,15 +998,25 @@ int main(int argc, char** argv) {
     }
 
     Rgb raw[2], img[2];
+    ExifMeta meta[2];
     for (int i = 0; i < 2; i++) {
-        int orientation, fw, fh;
-        if (!readJpeg(paths[i], raw[i], orientation, fw, fh)) {
+        int fw, fh;
+        if (!readJpeg(paths[i], raw[i], meta[i], fw, fh)) {
             fprintf(stderr, "cannot read %s\n", paths[i]);
             return 1;
         }
-        img[i] = upright(raw[i], orientation);
-        printf("%-8s %dx%d orientation %d -> %dx%d\n", i ? "vcam" : "samsung", fw, fh,
-               orientation, img[i].w, img[i].h);
+        img[i] = upright(raw[i], meta[i].orientation);
+        printf("%-8s %dx%d orientation %d -> %dx%d", i ? "vcam" : "samsung", fw, fh,
+               meta[i].orientation, img[i].w, img[i].h);
+        if (meta[i].iso > 0) printf("  ISO %d", meta[i].iso);
+        if (meta[i].exposureSec > 0) {
+            if (meta[i].exposureSec < 0.5)
+                printf("  1/%.0fs", 1.0 / meta[i].exposureSec);
+            else
+                printf("  %.2fs", meta[i].exposureSec);
+        }
+        if (!meta[i].software.empty()) printf("  [%s]", meta[i].software.c_str());
+        printf("\n");
     }
     const Rgb& s = img[0];
     const Rgb& v = img[1];
@@ -967,6 +1062,7 @@ int main(int argc, char** argv) {
            percentile(lv, 0.01f), percentile(lv, 0.5f), percentile(lv, 0.99f),
            percentile(ls, 0.01f), percentile(ls, 0.5f), percentile(ls, 0.99f));
     report(ps, model);
+    reportTexture(s, warped, inside, ps);
 
     if (samplesPath) {
         FILE* f = fopen(samplesPath, "w");

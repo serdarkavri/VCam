@@ -219,7 +219,19 @@ public final class VcamPlus {
     @WorkerThread
     static synchronized String writeLook(Context context, boolean front, int lift)
             throws IOException {
+        return writeLook(context, front, lift, true);
+    }
+
+    /**
+     * Writes the lookup table of the front or rear camera once and returns its file name, or null
+     * when no lookup table is needed (rear camera with Sam Engine handling tone).
+     */
+    @WorkerThread
+    static synchronized String writeLook(Context context, boolean front, int lift, boolean applyTone)
+            throws IOException {
+        if (!front && lift == 0 && !applyTone) return null;
         String name = LOOK_PREFIX + (front ? "front" : "rear") + "_v" + LOOK_VERSION
+                + (applyTone ? "" : "_sam")
                 + (lift > 0 ? "_lift" + lift : "") + ".png";
         File directory = TunablePngPreference.getPngsDir(context);
         File file = new File(directory, name);
@@ -238,7 +250,7 @@ public final class VcamPlus {
                     rgb[0] = red / (LEVELS - 1f);
                     rgb[1] = green / (LEVELS - 1f);
                     rgb[2] = blue / (LEVELS - 1f);
-                    look(front, lift, rgb);
+                    look(front, lift, applyTone, rgb);
                     pixels[row + red] = 0xFF000000 | to8Bit(rgb[0]) << 16 | to8Bit(rgb[1]) << 8
                             | to8Bit(rgb[2]);
                 }
@@ -260,7 +272,7 @@ public final class VcamPlus {
     }
 
     // One colour of the table, in place: gamma encoded sRGB, 0 to 1
-    private static void look(boolean front, int lift, float[] rgb) {
+    private static void look(boolean front, int lift, boolean applyTone, float[] rgb) {
         float luma = luma(rgb);
         if (luma <= 0) return;
         float weight = lift > 0 ? liftWeight(luma) : 0;
@@ -270,9 +282,10 @@ public final class VcamPlus {
         float lifted = lift > 0
                 ? luma + weight * ((float) Math.pow(luma, FACE_LIFT_GAMMA[lift - 1]) - luma)
                 : luma;
-        float toned = front
-                ? tone(FRONT_TONE_IN, FRONT_TONE_OUT, lifted)
-                : tone(REAR_TONE_IN, REAR_TONE_OUT, lifted);
+        float toned = applyTone
+                ? (front ? tone(FRONT_TONE_IN, FRONT_TONE_OUT, lifted)
+                        : tone(REAR_TONE_IN, REAR_TONE_OUT, lifted))
+                : lifted;
         scale(rgb, toned / luma);
 
         // A channel past white pulls the colour towards grey instead of changing its hue
