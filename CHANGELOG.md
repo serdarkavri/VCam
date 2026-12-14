@@ -2,6 +2,13 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.31.1
+
+"NPU denoise test" düzeltildi.
+
+- Test düğmesi `IndexOutOfBoundsException: index=0 out of bounds (limit=0)` veriyordu: `interpreter.run` çıktı tamponunun konumunu sona bırakıyor, `asFloatBuffer()` boş görünüm veriyordu. Okumadan önce `rewind()`. Fotoğraf yolu etkilenmedi.
+- Not: `NPU=skipped, noise 0.16-0.18` hata değil. Denoise yalnız gürültü ölçüsü 0.8'i geçince çalışır (temiz fotoğrafa dokunmaz); bu sahneler temiz çıktı.
+
 ## v1.31.0
 
 NPU denoise geri geldi, her fotoğraf modunda (S2Engine'siz, bağımsız `:npu-denoise` modülü). Kod `backup-before-revert` dalındaki v1.36.0 işinden alındı.

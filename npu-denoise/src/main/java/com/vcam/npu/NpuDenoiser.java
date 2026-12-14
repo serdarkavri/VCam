@@ -186,6 +186,8 @@ public final class NpuDenoiser {
                 interpreter.run(input, output);
             }
             long perTile = (System.nanoTime() - t0) / 1_000_000 / runs;
+            // run() leaves the position at the end: the view would be empty
+            output.rewind();
             FloatBuffer out = output.asFloatBuffer();
             double sum = 0, sq = 0;
             for (int i = 0; i < 3 * TILE * TILE; i++) {
