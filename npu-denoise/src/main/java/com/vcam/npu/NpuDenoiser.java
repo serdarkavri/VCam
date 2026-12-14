@@ -1,0 +1,478 @@
+package com.vcam.npu;
+
+import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.util.Log;
+
+import com.qualcomm.qti.QnnDelegate;
+
+import org.tensorflow.lite.Delegate;
+import org.tensorflow.lite.Interpreter;
+import org.tensorflow.lite.gpu.CompatibilityList;
+import org.tensorflow.lite.gpu.GpuDelegate;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+/**
+ * NAFNet (Chen et al. 2022, trained on SIDD's phone photos) on finished photos, in
+ * 256 pixel tiles: Qualcomm's QNN delegate on the Hexagon NPU in fp16, else the GPU. The NPU's
+ * first run compiles the network, which takes a while; prepare() does it in the background and
+ * QNN caches the result, so later runs start at once. Everything runs on one thread of its own (the
+ * GPU delegate must run where it was made).
+ */
+public final class NpuDenoiser {
+    private static final String TAG = "NpuDenoiser";
+    private static final String MODEL = "nafnet_sidd_width32_fp16.tflite";
+    // Bump when the model changes: QNN keeps the compiled network under this name
+    private static final String MODEL_TOKEN = "nafnet_sidd_w32_fp16_1";
+    private static final int TILE = 256;
+    private static final int OVERLAP = 32;
+    // denoisePhoto: runs when the photo's luma noise (8-bit levels, the 20% quantile of its
+    // blocks) is at least RUN_ABOVE; skips tiles whose own (25% quantile) is under SKIP_BELOW
+    private static final float PHOTO_QUANTILE = 0.2f;
+    private static final float TILE_QUANTILE = 0.25f;
+    private static final float RUN_ABOVE = 0.8f;
+    private static final float SKIP_BELOW = 0.7f;
+    // More of the network's output the noisier the photo: strength = BASE + SLOPE x noise
+    private static final float STRENGTH_BASE = 0.35f;
+    private static final float STRENGTH_SLOPE = 0.2f;
+    private static final float STRENGTH_MAX = 0.85f;
+
+    private static NpuDenoiser instance;
+
+    private final Context context;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "NpuDenoiser");
+        t.setPriority(Thread.NORM_PRIORITY + 1);
+        return t;
+    });
+    private Future<?> loading;
+    private Interpreter interpreter;
+    private Delegate delegate;
+    private volatile String backend = "none";
+    private volatile String failure;
+    private volatile boolean ready;
+    private volatile long loadMs;
+
+    private NpuDenoiser(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
+    public static synchronized NpuDenoiser get(Context context) {
+        if (instance == null) instance = new NpuDenoiser(context);
+        return instance;
+    }
+
+    /** Loads and compiles the network in the background; calling it again does nothing. */
+    public synchronized void prepare() {
+        if (loading == null) loading = worker.submit(this::load);
+    }
+
+    public boolean isReady() {
+        return ready;
+    }
+
+    /** "NPU", "GPU" or "none" */
+    public String backend() {
+        return backend;
+    }
+
+    /** Why there is no backend, if there is none */
+    public String failure() {
+        return failure;
+    }
+
+    /** What denoisePhoto did: whether the pixels changed, and a line for the photo's EXIF */
+    public static final class Outcome {
+        public final boolean changed;
+        public final String report;
+
+        Outcome(boolean changed, String report) {
+            this.changed = changed;
+            this.report = report;
+        }
+    }
+
+    /**
+     * Any finished photo (RGB or RGBA bytes, ch 3 or 4, rows packed): measures its noise and
+     * denoises in place only where there is noise, more the noisier it is. Runs only on the NPU;
+     * the GPU takes about 30 s for 12 MP, too slow for every photo. Never waits for the compile.
+     */
+    public Outcome denoisePhoto(ByteBuffer pixels, int w, int h, int ch)
+            throws InterruptedException, ExecutionException {
+        prepare();
+        if (!ready) {
+            return new Outcome(false, "not ready (" + backend
+                    + (failure != null ? ", " + failure : "") + ")");
+        }
+        if (!"NPU".equals(backend)) return new Outcome(false, "skipped on " + backend + " (slow)");
+        Future<Outcome> run = worker.submit(() -> {
+            if (!ready) return new Outcome(false, "not ready");
+            long start = System.nanoTime();
+            NoiseGrid grid = NoiseGrid.measure(pixels, w, h, ch);
+            float noise = grid.noise(0, 0, w, h, PHOTO_QUANTILE);
+            long measureMs = (System.nanoTime() - start) / 1_000_000;
+            String measured = String.format(java.util.Locale.ROOT, "noise %.2f", noise);
+            if (noise < RUN_ABOVE) {
+                return new Outcome(false, "skipped, " + measured + " (measure " + measureMs + " ms)");
+            }
+            float strength = Math.min(STRENGTH_MAX, STRENGTH_BASE + STRENGTH_SLOPE * noise);
+            int[] counts = new int[2];
+            try {
+                long ms = run(pixels, w, h, ch, strength, grid, SKIP_BELOW, counts);
+                return new Outcome(counts[0] > 0, String.format(java.util.Locale.ROOT,
+                        "%s %d ms, %s, strength %.2f, %d tiles, %d clean (measure %d ms)",
+                        backend, ms, measured, strength, counts[0], counts[1], measureMs));
+            } catch (RuntimeException e) {
+                failure = backend + " failed: " + e.getMessage();
+                Log.e(TAG, "NPU denoiser: " + failure, e);
+                closeBackend();
+                throw e;
+            }
+        });
+        return run.get();
+    }
+
+    /**
+     * For the settings' test button: waits for the compile, then times a few tiles of noise.
+     * Blocks; call it off the main thread.
+     */
+    public String selfTest() throws InterruptedException, ExecutionException {
+        Future<?> load;
+        synchronized (this) {
+            prepare();
+            load = loading;
+        }
+        long start = System.nanoTime();
+        load.get();
+        long waited = (System.nanoTime() - start) / 1_000_000;
+        StringBuilder report = new StringBuilder();
+        try {
+            int[] v = QnnDelegate.getVersion();
+            if (v != null && v.length >= 3) {
+                report.append("QNN ").append(v[0]).append('.').append(v[1]).append('.').append(v[2]).append('\n');
+            }
+        } catch (Throwable t) {
+            report.append("QNN version unknown: ").append(t).append('\n');
+        }
+        report.append("Backend: ").append(backend).append('\n');
+        report.append("Prepared in ").append(loadMs).append(" ms (waited ").append(waited).append(" ms)\n");
+        if (failure != null) report.append("Note: ").append(failure).append('\n');
+        if (!ready) return report.append("Not ready").toString();
+        Future<String> run = worker.submit(() -> {
+            ByteBuffer input = floatBuffer(3 * TILE * TILE);
+            ByteBuffer output = floatBuffer(3 * TILE * TILE);
+            FloatBuffer in = input.asFloatBuffer();
+            java.util.Random random = new java.util.Random(1);
+            for (int i = 0; i < 3 * TILE * TILE; i++) {
+                in.put(0.4f + 0.05f * (float) random.nextGaussian());
+            }
+            int runs = 6;
+            long t0 = System.nanoTime();
+            for (int i = 0; i < runs; i++) {
+                input.rewind();
+                output.rewind();
+                interpreter.run(input, output);
+            }
+            long perTile = (System.nanoTime() - t0) / 1_000_000 / runs;
+            FloatBuffer out = output.asFloatBuffer();
+            double sum = 0, sq = 0;
+            for (int i = 0; i < 3 * TILE * TILE; i++) {
+                float v = out.get(i);
+                sum += v;
+                sq += v * v;
+            }
+            double mean = sum / (3 * TILE * TILE);
+            double sd = Math.sqrt(Math.max(sq / (3 * TILE * TILE) - mean * mean, 0));
+            return perTile + " ms per 256 px tile (12 MP: about " + perTile * 266 / 1000
+                    + " s)\nNoise 0.050 in, " + String.format(java.util.Locale.ROOT, "%.4f", sd)
+                    + " out (mean " + String.format(java.util.Locale.ROOT, "%.3f", mean) + ")";
+        });
+        return report.append(run.get()).toString();
+    }
+
+    private void load() {
+        long start = System.nanoTime();
+        MappedByteBuffer model;
+        try {
+            model = map(MODEL);
+        } catch (IOException e) {
+            failure = "no model: " + e.getMessage();
+            Log.e(TAG, "NPU denoiser: " + failure);
+            return;
+        }
+        if (tryNpu(model) || tryGpu(model)) {
+            try {
+                // The first run compiles and caches the network
+                ByteBuffer input = floatBuffer(3 * TILE * TILE);
+                ByteBuffer output = floatBuffer(3 * TILE * TILE);
+                interpreter.run(input, output);
+                ready = true;
+                loadMs = (System.nanoTime() - start) / 1_000_000;
+                Log.i(TAG, "NPU denoiser on " + backend + ", ready in " + loadMs + " ms");
+            } catch (RuntimeException e) {
+                failure = backend + " run failed: " + e.getMessage();
+                Log.e(TAG, "NPU denoiser: " + failure, e);
+                closeBackend();
+            }
+        } else {
+            Log.w(TAG, "NPU denoiser: no backend (" + failure + ")");
+        }
+    }
+
+    private boolean tryNpu(MappedByteBuffer model) {
+        QnnDelegate qnn = null;
+        try {
+            if (!QnnDelegate.checkCapability(QnnDelegate.Capability.HTP_RUNTIME_FP16)) {
+                failure = "the NPU runs no fp16";
+                return false;
+            }
+            QnnDelegate.Options options = new QnnDelegate.Options();
+            options.setBackendType(QnnDelegate.Options.BackendType.HTP_BACKEND);
+            // The Hexagon side loads its half of QNN from here (the app's native libraries are
+            // extracted at install for this)
+            options.setSkelLibraryDir(context.getApplicationInfo().nativeLibraryDir);
+            options.setHtpPrecision(QnnDelegate.Options.HtpPrecision.HTP_PRECISION_FP16);
+            options.setHtpPerformanceMode(QnnDelegate.Options.HtpPerformanceMode.HTP_PERFORMANCE_BURST);
+            // Not the cache directory: a lost compile costs about a minute
+            File cache = new File(context.getNoBackupFilesDir(), "qnn");
+            if (cache.isDirectory() || cache.mkdirs()) {
+                options.setCacheDir(cache.getAbsolutePath());
+                options.setModelToken(MODEL_TOKEN);
+            }
+            qnn = new QnnDelegate(options);
+            Interpreter.Options interpreterOptions = new Interpreter.Options();
+            interpreterOptions.addDelegate(qnn);
+            interpreter = new Interpreter(model, interpreterOptions);
+            delegate = qnn;
+            backend = "NPU";
+            return true;
+        } catch (Throwable t) {
+            failure = "NPU: " + t;
+            Log.w(TAG, "NPU denoiser: QNN unavailable", t);
+            if (qnn != null) qnn.close();
+            return false;
+        }
+    }
+
+    private boolean tryGpu(MappedByteBuffer model) {
+        GpuDelegate gpu = null;
+        try (CompatibilityList compatibility = new CompatibilityList()) {
+            if (!compatibility.isDelegateSupportedOnThisDevice()) {
+                failure = (failure != null ? failure + "; " : "") + "GPU not supported";
+                return false;
+            }
+            gpu = new GpuDelegate(compatibility.getBestOptionsForThisDevice());
+            Interpreter.Options interpreterOptions = new Interpreter.Options();
+            interpreterOptions.addDelegate(gpu);
+            interpreter = new Interpreter(model, interpreterOptions);
+            delegate = gpu;
+            backend = "GPU";
+            return true;
+        } catch (Throwable t) {
+            failure = (failure != null ? failure + "; " : "") + "GPU: " + t;
+            Log.w(TAG, "NPU denoiser: GPU unavailable", t);
+            if (gpu != null) gpu.close();
+            return false;
+        }
+    }
+
+    private void closeBackend() {
+        ready = false;
+        if (interpreter != null) interpreter.close();
+        interpreter = null;
+        if (delegate instanceof AutoCloseable) {
+            try {
+                ((AutoCloseable) delegate).close();
+            } catch (Exception ignored) {
+                // Nothing left to do
+            }
+        }
+        delegate = null;
+        backend = "none";
+    }
+
+    // Tiles of TILE pixels every TILE - OVERLAP, the last flush with the edge; each tile's output
+    // fades in over the overlap with what its left and upper neighbours already wrote. A tile
+    // whose noise (grid) is below skipBelow keeps its pixels. counts gets tiles run and skipped.
+    private long run(ByteBuffer pixels, int w, int h, int ch, float strength, NoiseGrid grid,
+                     float skipBelow, int[] counts) {
+        long start = System.nanoTime();
+        if (w < TILE || h < TILE) return 0;
+        ByteBuffer px = pixels.duplicate();
+        px.clear();
+        // The original, for the input and the blend: native memory, a 12 MP RGBA copy is 48 MB
+        ByteBuffer original = ByteBuffer.allocateDirect(w * h * ch);
+        px.limit(w * h * ch);
+        original.put(px);
+        px.clear();
+        ByteBuffer inputBytes = floatBuffer(3 * TILE * TILE);
+        ByteBuffer outputBytes = floatBuffer(3 * TILE * TILE);
+        FloatBuffer input = inputBytes.asFloatBuffer();
+        FloatBuffer output = outputBytes.asFloatBuffer();
+        float[] in = new float[3 * TILE * TILE];
+        float[] out = new float[3 * TILE * TILE];
+        byte[] source = new byte[TILE * ch];
+        byte[] row = new byte[TILE * ch];
+        final int plane = TILE * TILE;
+        final int step = TILE - OVERLAP;
+        int tiles = 0, skipped = 0;
+        for (int ty = 0; ; ty += step) {
+            int y0 = Math.min(ty, h - TILE);
+            for (int tx = 0; ; tx += step) {
+                int x0 = Math.min(tx, w - TILE);
+                if (grid != null && grid.noise(x0, y0, TILE, TILE, TILE_QUANTILE) < skipBelow) {
+                    skipped++;
+                } else {
+                    for (int y = 0; y < TILE; y++) {
+                        original.position(((y0 + y) * w + x0) * ch);
+                        original.get(source);
+                        for (int x = 0; x < TILE; x++) {
+                            int p = y * TILE + x;
+                            in[p] = (source[ch * x] & 0xFF) * (1f / 255);
+                            in[plane + p] = (source[ch * x + 1] & 0xFF) * (1f / 255);
+                            in[2 * plane + p] = (source[ch * x + 2] & 0xFF) * (1f / 255);
+                        }
+                    }
+                    input.clear();
+                    input.put(in);
+                    inputBytes.rewind();
+                    outputBytes.rewind();
+                    interpreter.run(inputBytes, outputBytes);
+                    output.clear();
+                    output.get(out);
+                    // Overlap with what is already written: the tile's left and top edges fade in
+                    int left = x0 > 0 ? OVERLAP : 0;
+                    int top = y0 > 0 ? OVERLAP : 0;
+                    for (int y = 0; y < TILE; y++) {
+                        int at = ((y0 + y) * w + x0) * ch;
+                        original.position(at);
+                        original.get(source);
+                        px.position(at);
+                        px.get(row);
+                        float wy = top > 0 ? Math.min(1f, (y + 0.5f) / top) : 1f;
+                        for (int x = 0; x < TILE; x++) {
+                            float wx = left > 0 ? Math.min(1f, (x + 0.5f) / left) : 1f;
+                            float fade = wx * wy;
+                            int p = y * TILE + x;
+                            for (int c = 0; c < 3; c++) {
+                                float src = (source[ch * x + c] & 0xFF) * (1f / 255);
+                                float clean = src + strength * (out[c * plane + p] - src);
+                                float before = (row[ch * x + c] & 0xFF) * (1f / 255);
+                                float v = before + fade * (clean - before);
+                                row[ch * x + c] = (byte) Math.max(0, Math.min(255, Math.round(v * 255)));
+                            }
+                        }
+                        px.position(at);
+                        px.put(row);
+                    }
+                    tiles++;
+                }
+                if (x0 == w - TILE) break;
+            }
+            if (y0 == h - TILE) break;
+        }
+        if (counts != null) {
+            counts[0] = tiles;
+            counts[1] = skipped;
+        }
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        Log.i(TAG, "NPU denoiser: " + tiles + " tiles (" + skipped + " clean, skipped) on "
+                + backend + " in " + ms + " ms");
+        return ms;
+    }
+
+    /**
+     * Luma noise of a photo in 8-bit levels, per 16 px block: Immerkær's Laplacian estimate
+     * (1996). Textured blocks read high, so a region's noise is a low quantile of its blocks.
+     * Blocks that are black or clipped hold no noise to measure and are left out.
+     */
+    static final class NoiseGrid {
+        static final int B = 16;
+        final int cols, rows;
+        final float[] sigma;
+
+        private NoiseGrid(int cols, int rows, float[] sigma) {
+            this.cols = cols;
+            this.rows = rows;
+            this.sigma = sigma;
+        }
+
+        static NoiseGrid measure(ByteBuffer pixels, int w, int h, int ch) {
+            int cols = w / B, rows = h / B;
+            float[] sigma = new float[cols * rows];
+            ByteBuffer px = pixels.duplicate();
+            byte[] band = new byte[w * B * ch];
+            int[] luma = new int[w * B];
+            final int n = (B - 2) * (B - 2);
+            final double scale = Math.sqrt(Math.PI / 2) / (6.0 * 8 * n);
+            for (int r = 0; r < rows; r++) {
+                px.position(r * B * w * ch);
+                px.get(band);
+                for (int i = 0; i < w * B; i++) {
+                    int o = i * ch;
+                    // 8 x luma (Rec. 601 weights, near enough for noise)
+                    luma[i] = 2 * (band[o] & 0xFF) + 5 * (band[o + 1] & 0xFF) + (band[o + 2] & 0xFF);
+                }
+                for (int c = 0; c < cols; c++) {
+                    long sum = 0, level = 0;
+                    int x0 = c * B;
+                    for (int y = 1; y < B - 1; y++) {
+                        int up = (y - 1) * w, mid = y * w, down = (y + 1) * w;
+                        for (int x = x0 + 1; x < x0 + B - 1; x++) {
+                            int v = luma[up + x - 1] - 2 * luma[up + x] + luma[up + x + 1]
+                                    - 2 * luma[mid + x - 1] + 4 * luma[mid + x] - 2 * luma[mid + x + 1]
+                                    + luma[down + x - 1] - 2 * luma[down + x] + luma[down + x + 1];
+                            sum += Math.abs(v);
+                            level += luma[mid + x];
+                        }
+                    }
+                    float mean = level / (8f * n);
+                    sigma[r * cols + c] = mean < 8 || mean > 245 ? -1 : (float) (sum * scale);
+                }
+            }
+            return new NoiseGrid(cols, rows, sigma);
+        }
+
+        /** The quantile of the region's blocks, or -1 when none is measurable */
+        float noise(int x, int y, int width, int height, float quantile) {
+            int bx0 = x / B, by0 = y / B;
+            int bx1 = Math.min(cols, (x + width) / B), by1 = Math.min(rows, (y + height) / B);
+            float[] values = new float[Math.max(0, (bx1 - bx0) * (by1 - by0))];
+            int count = 0;
+            for (int by = by0; by < by1; by++) {
+                for (int bx = bx0; bx < bx1; bx++) {
+                    float s = sigma[by * cols + bx];
+                    if (s >= 0) values[count++] = s;
+                }
+            }
+            if (count == 0) return -1;
+            java.util.Arrays.sort(values, 0, count);
+            return values[Math.min(count - 1, (int) (quantile * count))];
+        }
+    }
+
+    private MappedByteBuffer map(String asset) throws IOException {
+        // Packed without compression (app/build.gradle.kts), so the asset can be mapped
+        try (AssetFileDescriptor fd = context.getAssets().openFd(asset);
+             FileInputStream stream = new FileInputStream(fd.getFileDescriptor());
+             FileChannel channel = stream.getChannel()) {
+            return channel.map(FileChannel.MapMode.READ_ONLY, fd.getStartOffset(), fd.getDeclaredLength());
+        }
+    }
+
+    private static ByteBuffer floatBuffer(int floats) {
+        return ByteBuffer.allocateDirect(floats * 4).order(ByteOrder.nativeOrder());
+    }
+}

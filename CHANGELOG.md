@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.31.0
+
+NPU denoise geri geldi, her fotoğraf modunda (S2Engine'siz, bağımsız `:npu-denoise` modülü). Kod `backup-before-revert` dalındaki v1.36.0 işinden alındı.
+
+- Yeni modül `:npu-denoise` (`com.vcam.npu.NpuDenoiser`): NAFNet-SIDD (width32, MIT) LiteRT 1.4.2 ile; Qualcomm QNN delegate Hexagon HTP'de fp16, yoksa GPU. Model derlemede indirilir (`downloadDenoiser`, SHA-256 denetimli) ve APK varlığına girer. 256 px döşemeler, 32 px bindirme.
+- `capturer/NpuJpeg.kt`: biten JPEG'i çözer, gürültüyü ölçer (16 px blok, Immerkær Laplace), yalnız gürültülü döşemelere uygular (güç 0.35 + 0.2 × gürültü, en çok 0.85), aynı kaliteyle yeniden kodlar. EXIF özgün JPEG'den, Ultra HDR gain map kaybolursa denoise atılır. 26 MP üstü fotoğraflar olduğu gibi kalır. Yalnız NPU'da çalışır (GPU 12 MP için ~30 s).
+- `ImageSaver` bunu CAMERA, Vizör, Photon ve VcamPlus fotoğraflarında çalıştırır. Rapor EXIF açıklamasında `NPU=` satırı.
+- Manifest `libcdsprpc.so` bildirir (yoksa QNN `Failed to load skel, error: 4000` verip GPU'ya düşüyordu). APK yalnız Hexagon v79 HTP kütüphanelerini taşır, yerel kütüphaneler kurulumda açılır (`useLegacyPackaging`), `.tflite` sıkıştırılmaz.
+- Ayar panelinde "NPU denoise" anahtarı (varsayılan açık, video ve QR modunda gizli). Ağ, kamera açıldıktan 4 s sonra arka planda derlenir (ilk sefer ~1 dk, QNN önbelleği sonra); hazır değilken çekilen fotoğraf denoise'sız gider. Ayrıca ayar sayfasında "NPU denoise test".
+- Cihaz testi bekliyor (yalnız S25 Ultra'da doğrulanabilir): log etiketi `NpuDenoiser`, ImageSaver "NPU denoise:" satırı.
+
 ## v1.30.0
 
 Gece ve PhotoFoto'da kamera açık kalır: burst Vcam'in kendi Camera2 oturumundan çekilir (11.4a).

@@ -70,6 +70,9 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 8.9 Gece/PhotoFoto "Vcam white balance": RAW kareden kendi beyaz noktamız, Photon'a elle WB isteğiyle verilir (v1.10.0, cihaz testi bekliyor)
 - [~] 8.8 Gece/PhotoFoto vizörde hareketli bulanıklık animasyonu, deklanşörden işleme bitene kadar (v1.9.0, cihaz testi bekliyor)
 
+## Faz 14: NPU denoise (kullanıcı isteği 2026-12-14)
+- [~] 14.1 NPU denoise her fotoğraf modunda, bağımsız `:npu-denoise` modülü (v1.31.0, cihaz testi bekliyor). Önceki kod `backup-before-revert` dalında (S2Engine ile birlikteydi)
+
 ## Faz 11: VcamPlus (Photon tabanlı, kullanıcı isteği 2026-12-10)
 - [~] 11.1 Motor, anahtar, "VcamPlus Test" (v1.16.0, cihaz testi bekliyor)
 - [~] 11.2 Renk: ön kamera Samsung tonları (LUT), arka kamerada hafif gölge. v1.17.0: ön kamerada sıcak cilt, koyu orta ton ve siyah noktası, yerel kontrast. v1.18.0: yumuşak siyah, gölge cilt ve dudak rengi, parlak alanda renk solması (cihaz testi bekliyor). v1.24.0: renk vizör karesinin ortalamasına eşlendi; beyazı nötr yapmadı (arka sarı-yeşil, ön turuncu cilt). v1.26.0: fotoğraf vizöre hücre hücre hizalanır, nötr ağırlıklı beyaz dengesi + 3x3 renk matrisi (ton Photon'da kalır), rapor EXIF açıklamasında, cihaz testi bekliyor

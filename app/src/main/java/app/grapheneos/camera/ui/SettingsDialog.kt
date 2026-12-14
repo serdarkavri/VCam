@@ -87,6 +87,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var persistentSessionToggle: MaterialSwitch
     var vcamWhiteBalanceToggle: MaterialSwitch
     var samEngineToggle: MaterialSwitch
+    var npuToggle: MaterialSwitch
     var whiteBalanceLockToggle: MaterialSwitch
     var samsungTagsToggle: MaterialSwitch
     var hdrVideoToggle: MaterialSwitch
@@ -113,6 +114,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var persistentSessionSetting: View
     private var vcamWhiteBalanceSetting: View
     private var samEngineSetting: View
+    private var npuSetting: View
     private var samsungTagsSetting: View
     private var hdrVideoSetting: View
     private var fps60Setting: View
@@ -374,6 +376,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         persistentSessionSetting = binding.persistentSessionSetting
         vcamWhiteBalanceSetting = binding.vcamWhiteBalanceSetting
         samEngineSetting = binding.samEngineSetting
+        npuSetting = binding.npuSetting
         samsungTagsSetting = binding.samsungTagsSetting
 
         // Same order as R.array.white_balance_options
@@ -578,6 +581,16 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         binding.vcamWhiteBalanceSwitchContainer.setOnTouchListener { _, event ->
             event.setLocation(0f, 0f)
             vcamWhiteBalanceToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        npuToggle = binding.npuSwitch
+        npuToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.npuDenoise = isChecked
+        }
+        binding.npuSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            npuToggle.dispatchTouchEvent(event)
             true
         }
 
@@ -789,6 +802,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         // Sam Engine's curves were measured on VcamPlus photos
         samEngineSetting.visibility =
             if (camConfig.isPhotonBurst && camConfig.vcamPlusEnabled) View.VISIBLE else View.GONE
+
+        npuSetting.visibility =
+            if (!camConfig.isVideoMode && !camConfig.isQRMode) View.VISIBLE else View.GONE
 
         samsungTagsSetting.visibility =
             if (camConfig.isSamsungDevice && !camConfig.isQRMode && !camConfig.isPhotonBurst) {

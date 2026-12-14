@@ -48,8 +48,8 @@ android {
         applicationId = "com.vcam.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 145
-        versionName = "1.30.0"
+        versionCode = 146
+        versionName = "1.31.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -106,11 +106,34 @@ android {
 
     androidResources {
         localeFilters += listOf("en")
+        // The NPU denoiser maps its network straight from the APK
+        noCompress += "tflite"
+    }
+
+    packaging {
+        jniLibs {
+            // Qualcomm's QNN runtime: the NPU loads its side of QNN from the app's native library
+            // directory, so native libraries are extracted at install
+            useLegacyPackaging = true
+            // Only the HTP backend for the Snapdragon 8 Elite's NPU (Hexagon v79); other devices
+            // fall back to the GPU
+            excludes += listOf(
+                "**/libQnnDsp*.so",
+                "**/libQnnGpu.so",
+                "**/libQnnHtpV68*.so",
+                "**/libQnnHtpV69*.so",
+                "**/libQnnHtpV73*.so",
+                "**/libQnnHtpV75*.so",
+                "**/libQnnHtpV81*.so",
+                "**/libQnnHtpV85*.so",
+            )
+        }
     }
 }
 
 dependencies {
     implementation(project(":photon-core"))
+    implementation(project(":npu-denoise"))
 
     implementation(libs.androidx.appcompat)
     implementation(libs.material)

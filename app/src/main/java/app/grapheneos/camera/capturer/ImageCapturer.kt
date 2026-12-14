@@ -128,6 +128,7 @@ class ImageCapturer(val mActivity: MainActivity) {
         currentImageSaver = imageSaver
         // RAW + JPEG binds: the RAW frame becomes a DNG beside the photo
         imageSaver.dngSource = camConfig.dngSource
+        imageSaver.npuDenoise = camConfig.npuDenoise
 
         fadeCaptureButton()
         when {

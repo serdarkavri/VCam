@@ -30,6 +30,7 @@ import app.grapheneos.camera.util.SamsungLibProbe
 import app.grapheneos.camera.util.storageLocationToUiString
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import com.vcam.npu.NpuDenoiser
 import com.vcam.photon.PhotonEngine
 import com.vcam.photon.VcamPlus
 import kotlin.concurrent.thread
@@ -104,6 +105,11 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         binding.vcamPlusSelfTest.setOnClickListener {
             runEngineSelfTest(binding.vcamPlusSelfTest, R.string.vcam_plus_self_test) {
                 VcamPlus.selfTest(applicationContext)
+            }
+        }
+        binding.npuDenoiseTest.setOnClickListener {
+            runEngineSelfTest(binding.npuDenoiseTest, R.string.npu_denoise_test, initPhoton = false) {
+                NpuDenoiser.get(this).selfTest()
             }
         }
         // Loads Samsung's camera processing libraries without processing anything (13.1)

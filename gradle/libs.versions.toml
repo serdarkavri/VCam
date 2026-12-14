@@ -9,6 +9,9 @@ constraintlayout = "2.2.2"
 coreKtx = "1.19.1"
 material = "1.14.0"
 zxing = "3.5.4"
+# NPU denoiser: LiteRT's Interpreter, Qualcomm's QNN delegate (Hexagon NPU)
+litert = "1.4.2"
+qnn = "2.53.0"
 
 androidxTestCore = "1.7.0"
 androidxTestExtJunit = "1.3.0"
@@ -16,6 +19,10 @@ androidxTestRules = "1.7.0"
 androidxTestRunner = "1.7.0"
 
 [libraries]
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
+litert-gpu = { module = "com.google.ai.edge.litert:litert-gpu", version.ref = "litert" }
+qnn-litert-delegate = { module = "com.qualcomm.qti:qnn-litert-delegate", version.ref = "qnn" }
+qnn-runtime = { module = "com.qualcomm.qti:qnn-runtime", version.ref = "qnn" }
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version.ref = "constraintlayout" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }

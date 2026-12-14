@@ -44,6 +44,11 @@
         android:memtagMode="async"
         tools:ignore="UnusedAttribute">
 
+        <!-- Qualcomm's FastRPC: the NPU denoiser's QNN delegate reaches the Hexagon NPU through it.
+             Without this line Android 12+ hides it from the app and QNN fails with
+             "Failed to load skel, error: 4000" (measured), falling back to the slow GPU. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
+
         <!-- Samsung's camera processing libraries, public native libraries on Galaxy phones.
              Loaded only by the Samsung libraries test (util/SamsungLibProbe.kt, ROADMAP 13.1).
              Not required: other phones do not have them. -->

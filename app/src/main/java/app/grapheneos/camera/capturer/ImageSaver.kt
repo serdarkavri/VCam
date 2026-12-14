@@ -92,6 +92,9 @@ class ImageSaver(
     // Set for a RAW + JPEG capture, whose RAW frame becomes a DNG (see saveDng)
     var dngSource: DngSource? = null
 
+    // The NPU denoiser on the finished JPEG (NpuJpeg); off for a photo an engine denoised already
+    var npuDenoise = false
+
     fun cancelCaptureRequest() {
         isCancelled = true
     }
@@ -194,6 +197,8 @@ class ImageSaver(
     private var cropRect: Rect? = null
     private var isUltraHdr = false
     private var origJpegBytes: ByteArray? = null
+    // The JPEG before the NPU re-encoded it: the EXIF comes from here
+    private var exifSourceBytes: ByteArray? = null
     private lateinit var processedJpegBytes: ByteArray
     private var shouldUseExifOrientation = false
     private var orientation = 0
@@ -215,8 +220,12 @@ class ImageSaver(
             }
         }
 
+        if (npuDenoise) {
+            denoiseOnNpu()
+        }
+
         processedJpegBytes = if (isUltraHdr) {
-            processUltraHdrExif(uncroppedJpegBytes)
+            processUltraHdrExif(if (exifSourceBytes != null) origJpegBytes!! else uncroppedJpegBytes)
         } else {
             processExif(uncroppedJpegBytes)
         }
@@ -272,6 +281,31 @@ class ImageSaver(
         return capturedItem
     }
 
+    // NAFNet on the NPU, every photo mode (NpuJpeg). Its report goes into the EXIF description.
+    private fun denoiseOnNpu() {
+        val original = origJpegBytes!!
+        val start = System.nanoTime()
+        val outcome = try {
+            NpuJpeg.denoise(appContext, original, jpegQuality)
+        } catch (e: Exception) {
+            Log.e(TAG, "NPU denoise failed", e)
+            NpuJpeg.Outcome(null, "failed (${e.message})")
+        }
+        var report = outcome.report
+        val denoised = outcome.jpeg
+        if (denoised != null) {
+            if (isUltraHdr && hasGainMapMarkers(original) && !hasGainMapMarkers(denoised)) {
+                report += ", dropped: the gain map was lost"
+            } else {
+                exifSourceBytes = original
+                origJpegBytes = denoised
+            }
+        }
+        report += ", total ${(System.nanoTime() - start) / 1_000_000} ms"
+        Log.i(TAG, "NPU denoise: $report")
+        descriptionNote = listOfNotNull(descriptionNote, "NPU=$report").joinToString("\n ")
+    }
+
     // Rewriting the EXIF of an Ultra HDR JPEG can drop the gain map's XMP or MPF segments, which
     // would silently turn the capture into a plain SDR photo. Keep the camera's own bytes when
     // that happens: a photo with a wrong orientation tag is better than a photo without its HDR.
@@ -314,7 +348,7 @@ class ImageSaver(
 
         val exif: Exif
         try {
-            exif = Exif.createFromInputStream(ByteArrayInputStream(origJpegBytes))
+            exif = Exif.createFromInputStream(ByteArrayInputStream(exifSourceBytes ?: origJpegBytes))
             if (cropRect != null) {
                 val orig = Exif.createFromInputStream(ByteArrayInputStream(uncroppedJpegBytes))
                 orig.copyToCroppedImage(exif)
@@ -362,8 +396,9 @@ class ImageSaver(
             throw ImageSaverException(Place.EXIF_PARSING, e)
         }
 
-        // let GC collect this large buffer
+        // let GC collect these large buffers
         origJpegBytes = null
+        exifSourceBytes = null
 
         val res = baos.toByteArray()
 

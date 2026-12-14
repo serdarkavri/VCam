@@ -6,6 +6,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 
 - `:app`: the camera app.
 - `:photon-core`: Java entry into Photon (`photon-core/src/main/java/com/vcam/photon/`) and the build of the Photon sources. `PatchPhotonSources` in `photon-core/build.gradle.kts` compiles a patched copy; the submodule itself is not edited.
+- `:npu-denoise`: `com.vcam.npu.NpuDenoiser` (NAFNet on the Hexagon NPU via LiteRT + QNN); app side `capturer/NpuJpeg.kt`, called from `ImageSaver.denoiseOnNpu`; toggle `CamConfig.npuDenoise`.
 - `:photon-circularbar`: builds `photon/circularbarlib/`.
 - `photon/`: git submodule, PhotonCamera fork.
 - `app/src/main/java/androidxc/`: vendored `ExifInterface` and `Exif`. Avoid edits.

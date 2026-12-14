@@ -90,6 +90,7 @@ import com.google.zxing.BarcodeFormat
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import com.vcam.npu.NpuDenoiser
 import com.google.common.util.concurrent.ListenableFuture
 
 // note that enum constant name is used as a name of a SharedPreferences instance
@@ -107,6 +108,9 @@ enum class CameraMode(val extensionMode: Int, val uiName: Int) {
     CAMERA(ExtensionMode.NONE, R.string.camera),
     VIDEO(ExtensionMode.NONE, R.string.video),
 }
+
+// The NPU denoiser starts compiling this long after the camera opens
+private const val NPU_PREPARE_DELAY_MS = 4_000L
 
 @SuppressLint("UnsafeOptInUsageError")
 class CamConfig(private val mActivity: MainActivity) {
@@ -140,6 +144,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PERSISTENT_SESSION = "persistent_session"
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val SAM_ENGINE = "sam_engine"
+            const val NPU_DENOISE = "npu_denoise"
             const val SAMSUNG_TAGS = "samsung_tags"
             const val SEAMLESS_SWITCH = "seamless_switch"
             const val LOW_LIGHT_BOOST = "low_light_boost"
@@ -206,6 +211,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PERSISTENT_SESSION = false
             const val VCAM_WHITE_BALANCE = false
             const val SAM_ENGINE = false
+            const val NPU_DENOISE = true
             const val SAMSUNG_TAGS = false
             const val SEAMLESS_SWITCH = false
             const val LOW_LIGHT_BOOST = false
@@ -414,6 +420,18 @@ class CamConfig(private val mActivity: MainActivity) {
     var lastCapturedItem: CapturedItem? = null
 
     init {
+        // The NPU denoiser (every photo mode) compiles its network once, in the background (about a
+        // minute the first time, cached after that); a photo taken before it is ready goes without
+        if (commonPref.getBoolean(
+                SettingValues.Key.NPU_DENOISE,
+                SettingValues.Default.NPU_DENOISE
+            )
+        ) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                { NpuDenoiser.get(mActivity).prepare() },
+                NPU_PREPARE_DELAY_MS,
+            )
+        }
         if (mActivity !is SecureActivity) {
             CapturedItems.init(mActivity, this)
             fetchLastCapturedItemFromSharedPrefs()
@@ -971,6 +989,20 @@ class CamConfig(private val mActivity: MainActivity) {
         }
 
     // VcamPlus photos take the Samsung camera's tone (Sam Engine, com.vcam.photon.SamTone)
+    // The NPU denoiser (NAFNet) on noisy photos, every photo mode (ImageSaver, NpuJpeg)
+    var npuDenoise: Boolean
+        get() {
+            return mActivity.settingsDialog.npuToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.NPU_DENOISE, value)
+            editor.apply()
+            if (value) NpuDenoiser.get(mActivity).prepare()
+
+            mActivity.settingsDialog.npuToggle.isChecked = value
+        }
+
     var samEngine: Boolean
         get() {
             return mActivity.settingsDialog.samEngineToggle.isChecked
@@ -1543,6 +1575,13 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.NPU_DENOISE)) {
+            editor.putBoolean(
+                SettingValues.Key.NPU_DENOISE,
+                SettingValues.Default.NPU_DENOISE
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.SAM_ENGINE)) {
             editor.putBoolean(
                 SettingValues.Key.SAM_ENGINE,
@@ -1658,6 +1697,11 @@ class CamConfig(private val mActivity: MainActivity) {
         vcamWhiteBalance = commonPref.getBoolean(
             SettingValues.Key.VCAM_WHITE_BALANCE,
             SettingValues.Default.VCAM_WHITE_BALANCE
+        )
+
+        npuDenoise = commonPref.getBoolean(
+            SettingValues.Key.NPU_DENOISE,
+            SettingValues.Default.NPU_DENOISE
         )
 
         samEngine = commonPref.getBoolean(
