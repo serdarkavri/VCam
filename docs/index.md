@@ -37,6 +37,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 | Ultra HDR | `CamConfig.isUltraHdrSupported`, `ImageSaver.processUltraHdrExif`, `hasGainMapMarkers` |
 | HDR video | `CamConfig.isHdrVideoSupported`, `capturer/LimitedRangeHlg.kt` |
 | 60 fps, Samsung vendor tags | `util/SamsungTags.kt`, `CamConfig.isFps60Supported`, `preferSamsungVideoCamera` |
+| Look and feel (themes, shapes, type, shutter, buttons) | `docs/m3e.md`, `res/values/themes.xml`, `res/values/styles_m3e.xml`, `res/layout/activity_main.xml` |
 | Capture for other apps | `CaptureActivity.kt`, `VideoCaptureActivity.kt`, `util/ForeignOutputUri.kt` |
 | Storage | `CapturedItems.kt`, `ImageSaver.saveToMediaStore`, `obtainOutputUri`, `VideoCapturer.saveOutput` |
 | Camera lost and returned | `CamConfig.onCameraStateChanged`, `onCameraLost`, `awaitCameraReturn` |
@@ -162,4 +163,5 @@ Shaders: `photon/app/src/main/assets/shaders/`. Native: `photon/app/src/main/cpp
 - `app/src/androidTest/java/app/grapheneos/camera/`: instrumented `*RegressionTest.kt`; helpers `CaptureSessions.kt`, `WaitUntil.kt`, `ScreenAwakeRule.kt`.
 - CI: `.github/workflows/build.yml`, `release.yml`.
 - Camera hardware notes: `docs/hardware.md`.
+- Material 3 Expressive UI (ROADMAP Faz 15): design brief, decisions, component map `docs/m3e.md`; tokens `res/values/styles_m3e.xml`; local resource check `tools/resvalidate/check_res.sh` (Termux, aapt2; setup in its header).
 - Sam Engine (ROADMAP Faz 12): pair protocol and measurements `docs/sam-engine.md`; pair measuring tool `tools/samfit/samfit.cpp` (Termux, not in Gradle).

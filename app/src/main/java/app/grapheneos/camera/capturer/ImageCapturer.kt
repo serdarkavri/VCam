@@ -289,7 +289,7 @@ class ImageCapturer(val mActivity: MainActivity) {
 
     fun onThumbnailGenerated(item: CapturedItem, thumbnail: Bitmap?) {
         mActivity.previewLoader.visibility = View.GONE
-        mActivity.showThumbnail(item, thumbnail)
+        mActivity.showThumbnail(item, thumbnail, animate = true)
     }
 
     companion object {

@@ -46,12 +46,12 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.Animation
 import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.animation.RotateAnimation
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
@@ -203,7 +203,7 @@ open class MainActivity : AppCompatActivity(),
     lateinit var timerView: TextView
     lateinit var thirdOption: View
     lateinit var imagePreview: ShapeableImageView
-    lateinit var previewLoader: ProgressBar
+    lateinit var previewLoader: View
     private var isZooming = false
 
     lateinit var zoomBar: ZoomBar
@@ -1717,6 +1717,11 @@ open class MainActivity : AppCompatActivity(),
         private const val FRAME_COPY_RETRY_DELAY_MS = 33L
         private const val FRAME_COPY_RETRIES = 3
         private const val SESSION_FRAME_COPY_TIMEOUT_MS = 200L
+
+        // New photo dropping into the gallery slot (photo-booth animation)
+        private const val THUMBNAIL_DROP_MS = 480L
+        private const val THUMBNAIL_DROP_FROM = 0.9f
+        private const val THUMBNAIL_DROP_OVERSHOOT = 1.2f
     }
 
     override fun onDown(e: MotionEvent): Boolean {
@@ -2193,9 +2198,33 @@ open class MainActivity : AppCompatActivity(),
     // The capture that the thumbnail shows
     private var thumbnailItem: CapturedItem? = null
 
-    fun showThumbnail(item: CapturedItem?, bitmap: Bitmap?) {
+    fun showThumbnail(item: CapturedItem?, bitmap: Bitmap?, animate: Boolean = false) {
         imagePreview.setImageBitmap(bitmap)
         thumbnailItem = if (bitmap != null) item else null
+
+        if (animate && bitmap != null) {
+            dropThumbnailIn()
+        }
+    }
+
+    /**
+     * Pixel Camera 10.1 style: a new photo drops into its slot from above like a print leaving a
+     * photo booth. The slot's own bounds clip the part that has not arrived yet. Nothing moves when
+     * the user turned animations off, the thumbnail is just there.
+     */
+    private fun dropThumbnailIn() {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+
+        val slot = imagePreview
+        slot.animate().cancel()
+        slot.translationY = -slot.height * THUMBNAIL_DROP_FROM
+        slot.alpha = 0f
+        slot.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(THUMBNAIL_DROP_MS)
+            .setInterpolator(OvershootInterpolator(THUMBNAIL_DROP_OVERSHOOT))
+            .start()
     }
 
     fun updateThumbnail() {

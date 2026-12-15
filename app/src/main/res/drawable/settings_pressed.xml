@@ -3,12 +3,12 @@
     <item>
         <shape android:shape="rectangle">
             <size
-                android:height="18dp"
-                android:width="35dp"/>
+                android:height="28dp"
+                android:width="52dp"/>
             <padding
                 android:left="8dp"
                 android:right="8dp"/>
-            <solid android:color="?attr/colorSurfaceVariant"/>
+            <solid android:color="?attr/colorSurfaceContainerHighest"/>
             <corners android:radius="100dp"/>
         </shape>
     </item>

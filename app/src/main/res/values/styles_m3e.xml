@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 Expressive tokens of Vcam, see docs/m3e.md. -->
+<resources>
+
+    <!--
+        Pixel Camera 10.1 vocabulary: controls are rounded squares and turn into circles when
+        selected or pressed. A percentage corner keeps one style right for the 46dp toggles and
+        the 64dp side buttons.
+    -->
+    <style name="ShapeAppearance.Vcam.Square" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">30%</item>
+    </style>
+
+    <!-- Mode strip: sentence case, the selected mode is emphasized. -->
+    <style name="TextAppearance.Vcam.ModeTab" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="TextAppearance.Vcam.ModeTab.Selected" parent="TextAppearance.Material3.LabelLarge.Emphasized">
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- Recording time next to the red dot. -->
+    <style name="TextAppearance.Vcam.RecordingTime" parent="TextAppearance.Material3.LabelLarge.Emphasized">
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+
+</resources>

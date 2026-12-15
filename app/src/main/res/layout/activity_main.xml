@@ -250,14 +250,7 @@
                     android:id="@+id/flip_camera_icon"
                     android:layout_width="64dp"
                     android:layout_height="64dp"
-                    android:src="@drawable/circle"
-                    android:layout_gravity="center"
-                    android:importantForAccessibility="no"/>
-
-                <ImageView
-                    android:layout_width="64dp"
-                    android:layout_height="64dp"
-                    android:src="@drawable/option_circle"
+                    android:src="@drawable/side_button_fill"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"/>
 
@@ -352,7 +345,7 @@
                     android:id="@+id/white_option_circle"
                     android:layout_width="64dp"
                     android:layout_height="64dp"
-                    android:src="@drawable/white_option_circle"
+                    android:src="@drawable/side_button_fill"
                     android:layout_gravity="center"
                     android:importantForAccessibility="no"/>
 
@@ -360,28 +353,26 @@
                     android:id="@+id/image_preview"
                     android:layout_width="64dp"
                     android:layout_height="64dp"
-                    android:src="@drawable/circle"
+                    android:src="@drawable/side_button_fill"
                     android:layout_gravity="center"
                     android:scaleType="centerCrop"
-                    app:shapeAppearance="@style/ShapeAppearance.Image.PILL"
+                    app:shapeAppearance="@style/ShapeAppearance.Vcam.Square"
                     android:importantForAccessibility="no"/>
 
                 <ImageView
                     android:id="@+id/third_circle"
                     android:layout_width="64dp"
                     android:layout_height="64dp"
-                    android:src="@drawable/option_circle"
+                    android:src="@drawable/side_button_ring"
                     android:layout_gravity="center"
                     android:contentDescription="@string/open_gallery"/>
 
-                <ProgressBar
-                    android:indeterminateDrawable="@drawable/progress_bar_style"
+                <com.google.android.material.loadingindicator.LoadingIndicator
                     android:id="@+id/preview_loading"
-                    android:layout_width="96dp"
-                    android:layout_height="96dp"
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
                     android:layout_gravity="center"
-                    android:visibility="gone"
-                    android:indeterminate="true"/>
+                    android:visibility="gone"/>
 
                 <ImageView
                     android:id="@+id/play_preview"
@@ -489,7 +480,7 @@
             android:id="@+id/camera_mode_tabs"
             android:layout_alignParentBottom="true"
             android:layout_width="match_parent"
-            android:layout_height="30dp"
+            android:layout_height="36dp"
             app:tabPaddingStart="16dp"
             app:tabPaddingEnd="16dp"
             app:tabRippleColor="@android:color/transparent"
@@ -498,9 +489,12 @@
             app:tabMode="auto"
             app:tabIndicator="@drawable/mode_indicator"
             android:overScrollMode="never"
-            app:tabIndicatorHeight="30dp"
-            app:tabTextColor="@android:color/white"
-            app:tabSelectedTextColor="?attr/colorOnPrimary"
+            app:tabIndicatorHeight="36dp"
+            app:tabIndicatorColor="?attr/colorSecondaryContainer"
+            app:tabTextAppearance="@style/TextAppearance.Vcam.ModeTab"
+            app:tabSelectedTextAppearance="@style/TextAppearance.Vcam.ModeTab.Selected"
+            app:tabTextColor="?attr/colorOnSurface"
+            app:tabSelectedTextColor="?attr/colorOnSecondaryContainer"
             android:background="@android:color/transparent"
             android:layout_marginTop="12dp"
             android:layout_marginBottom="4dp" />
@@ -541,16 +535,17 @@
             android:id="@+id/timer"
             android:layout_marginEnd="12dp"
             android:layout_marginTop="12dp"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="2dp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="4dp"
+            android:drawablePadding="8dp"
+            android:drawableStart="@drawable/rec_dot"
             android:background="@drawable/timer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_below="@id/three_buttons"
             android:layout_centerHorizontal="true"
             android:visibility="gone"
-            android:textColor="@android:color/white"
-            android:textSize="16sp"
+            android:textAppearance="@style/TextAppearance.Vcam.RecordingTime"
             android:text="@string/start_value_timer"/>
 
         <LinearLayout

@@ -1,14 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Recording time pill: dark tonal surface, the red dot is the text's drawableStart -->
 <shape
     xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <solid android:color="#ff0000"/>
-
-    <padding
-        android:left="1dp"
-        android:right="1dp"
-        android:bottom="1dp"
-        android:top="1dp"/>
+    <solid android:color="?attr/colorSurfaceContainerHighest"/>
 
     <size
         android:width="50dp"

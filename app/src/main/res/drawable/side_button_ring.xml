@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Click target of the gallery button: a hairline rounded square, empty inside -->
+<shape
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+
+    <size
+        android:width="64dp"
+        android:height="64dp"/>
+
+    <corners android:radius="20dp"/>
+
+    <solid android:color="@android:color/transparent"/>
+
+    <stroke
+        android:width="1.5dp"
+        android:color="?attr/colorOutlineVariant"/>
+</shape>

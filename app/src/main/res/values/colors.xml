@@ -15,4 +15,7 @@
     <color name="qr_result_background">#E1E3E5</color>
 
     <color name="red">#ff0000</color>
+
+    <!-- Record disc and recording dot -->
+    <color name="vcam_record">#ff3b30</color>
 </resources>

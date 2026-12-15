@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Record disc. VideoCapturer morphs the corner radius from 30dp (disc) to 14dp (stop square). -->
 <shape
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
 
     <size
-        android:width="32dp"
-        android:height="32dp"/>
+        android:width="60dp"
+        android:height="60dp"/>
 
-    <corners android:radius="16dp"/>
+    <corners android:radius="30dp"/>
 
-    <solid android:color="#ff0000"/>
+    <solid android:color="@color/vcam_record"/>
 </shape>

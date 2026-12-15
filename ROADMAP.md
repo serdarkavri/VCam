@@ -73,6 +73,15 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 ## Faz 14: NPU denoise (kullanıcı isteği 2026-12-14)
 - [~] 14.1 NPU denoise her fotoğraf modunda, bağımsız `:npu-denoise` modülü (v1.31.0, cihaz testi bekliyor). Önceki kod `backup-before-revert` dalında (S2Engine ile birlikteydi)
 
+## Faz 15: Material 3 Expressive arayüz (kullanıcı isteği 2026-12-15)
+Hedef: tüm uygulama Pixel Kamera'nın son (10.1) Material 3 Expressive arayüzü baz alınarak. Views + Material 1.14.0, Compose yok. Karar kaydı ve Pixel kaynakları `docs/m3e.md`. Her adımda `tools/resvalidate` ile yerel kaynak doğrulaması, cihazda ekran görüntüsü.
+- [~] 15.1 Temel: Expressive temalar, dinamik renk, stil jetonları, cümle yazımı mod adları (v1.34.0, cihaz testi bekliyor)
+- [~] 15.2 Vizör: deklanşör, yan düğmeler, mod şeridi, üst ok, kayıt süresi, `LoadingIndicator`, fotomaton animasyonu (v1.34.0, cihaz testi bekliyor)
+- [ ] 15.3 Hızlı ayar paneli: şekil dönüşümlü tonal düğmeler (kare → daire), 28dp konteyner, anahtarlar
+- [ ] 15.4 Ayarlar sayfası: AppBar, gruplu konteynerler, ikonlu anahtarlar
+- [ ] 15.5 Galeri, video oynatıcı, QR sonuç penceresi, diyaloglar
+- [ ] 15.6 Yakınlaştırma çipleri, vizör çubukları, QR düğmeleri, yay animasyonları, erişilebilirlik ve büyük ekran gözden geçirme
+
 ## Faz 11: VcamPlus (Photon tabanlı, kullanıcı isteği 2026-12-10)
 - [~] 11.1 Motor, anahtar, "VcamPlus Test" (v1.16.0, cihaz testi bekliyor)
 - [~] 11.2 Renk: ön kamera Samsung tonları (LUT), arka kamerada hafif gölge. v1.17.0: ön kamerada sıcak cilt, koyu orta ton ve siyah noktası, yerel kontrast. v1.18.0: yumuşak siyah, gölge cilt ve dudak rengi, parlak alanda renk solması (cihaz testi bekliyor). v1.24.0: renk vizör karesinin ortalamasına eşlendi; beyazı nötr yapmadı (arka sarı-yeşil, ön turuncu cilt). v1.26.0: fotoğraf vizöre hücre hücre hizalanır, nötr ağırlıklı beyaz dengesi + 3x3 renk matrisi (ton Photon'da kalır), rapor EXIF açıklamasında, cihaz testi bekliyor

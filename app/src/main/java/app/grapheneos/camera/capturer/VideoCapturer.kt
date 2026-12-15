@@ -447,8 +447,10 @@ class VideoCapturer(private val mActivity: MainActivity) {
         }
     }
 
-    private val dp16 = 16 * mActivity.resources.displayMetrics.density
-    private val dp8 = 8 * mActivity.resources.displayMetrics.density
+    // Corner radius of the 60dp record disc (res/drawable/recording.xml) while idle and while
+    // it has morphed into the stop square
+    private val discRadius = 30 * mActivity.resources.displayMetrics.density
+    private val stopRadius = 14 * mActivity.resources.displayMetrics.density
 
     // Skinned devices wrap the capture button shape in selectors and layer-lists
     private fun findGradientDrawable(drawable: Drawable?): GradientDrawable? {
@@ -494,7 +496,7 @@ class VideoCapturer(private val mActivity: MainActivity) {
         // TODO: Uncomment this once the main indicator UI gets implemented
         // mActivity.micOffIcon.visibility = View.GONE
 
-        animateCaptureButtonCorners(dp16, dp8)
+        animateCaptureButtonCorners(discRadius, stopRadius)
 
         // The user may have paused before the recording actually started.
         if (isPaused) {
@@ -525,7 +527,7 @@ class VideoCapturer(private val mActivity: MainActivity) {
     }
 
     private fun afterRecordingStops() {
-        animateCaptureButtonCorners(dp8, dp16)
+        animateCaptureButtonCorners(stopRadius, discRadius)
 
         mActivity.timerView.visibility = View.GONE
         mActivity.setFlipCameraIcon(R.drawable.flip_camera, R.string.flip_camera)
@@ -549,7 +551,7 @@ class VideoCapturer(private val mActivity: MainActivity) {
         // there. The non-recording third-circle click opens the gallery in every activity, so
         // open_gallery is the accurate label. Cancel/tab visibility stays guarded, as those don't
         // apply to VideoCaptureActivity.
-        mActivity.setThirdCircleIcon(R.drawable.option_circle, R.string.open_gallery)
+        mActivity.setThirdCircleIcon(R.drawable.side_button_ring, R.string.open_gallery)
 
         if (mActivity !is VideoCaptureActivity) {
             mActivity.cancelButtonView.visibility = View.VISIBLE

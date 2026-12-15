@@ -3,10 +3,9 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
 
-    <solid
-        android:color="#33000000"/>
-
     <size
-        android:width="120dp"
-        android:height="120dp"/>
+        android:width="10dp"
+        android:height="10dp"/>
+
+    <solid android:color="@color/vcam_record"/>
 </shape>

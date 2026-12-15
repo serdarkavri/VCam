@@ -2,6 +2,18 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.34.0
+
+Material 3 Expressive arayüz, adım 1 ve 2 (ROADMAP Faz 15): tema temeli ve vizör. Pixel Kamera 10.1 arayüzü baz alındı (`docs/m3e.md`). Cihazda görsel doğrulama bekliyor.
+
+- **Tema:** `Theme.Camera` → `Theme.Material3Expressive.Dark.NoActionBar`, `Theme.App` → `Theme.Material3Expressive.DayNight.NoActionBar`, `Theme.Viewer` → `Theme.Material3Expressive.DayNight`, ayar penceresi → `ThemeOverlay.Material3Expressive.MaterialAlertDialog.Centered` (Material 1.14.0). Dinamik renk Expressive örtüsüyle `App`'teki mevcut çağrıdan gelir. Yeni jeton dosyası `values/styles_m3e.xml`.
+- **Deklanşör:** düz beyaz daire + yarı saydam halka (basınca küçülür, vurgu rengi alır). Video modunda 60dp kırmızı disk, kayıtta yuvarlatılmış durdurma karesine döner (köşe 30dp → 14dp, `VideoCapturer`).
+- **Yan düğmeler:** kamera çevirme ve galeri düğmeleri tonal yuvarlak kare, galeri küçük resmi yuvarlak kare (`ShapeAppearance.Vcam.Square`). Yeni fotoğraf "fotomaton" animasyonuyla yuvanın üstünden düşer; sistem animasyonları kapalıysa hareket yok.
+- **Mod şeridi:** cümle yazımı (Camera, Video, Night, PhotoFoto, Viewfinder...), seçili mod vurgulu etiket ve ikincil konteyner hapı, şerit 36dp.
+- **Üst ok düğmesi** surface-container hapı, **kayıt süresi** koyu hap + kırmızı nokta, **yükleme göstergesi** `LoadingIndicator` (`previewLoader` artık `View`), yakınlaştırma çubuğu tutamağı ve odak halkası (2dp).
+- **Araç:** `tools/resvalidate` (aapt2 ile uygulama ve bağımlılık kaynaklarını yerelde doğrular, Kotlin'e bakmaz), `docs/m3e.md`.
+- Kaldırıldı: `circle`, `option_circle`, `white_option_circle` çizimleri (yerine `side_button_fill`, `side_button_ring`).
+
 ## v1.33.10
 
 Rust RAW render motoru v0.3.6: sert ışıkta parlaklık patlaması önleme ve gölge kıvrım detayı iyileştirmesi.
