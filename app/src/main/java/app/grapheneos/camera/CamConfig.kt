@@ -144,6 +144,8 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PERSISTENT_SESSION = "persistent_session"
             const val VCAM_WHITE_BALANCE = "vcam_white_balance"
             const val SAM_ENGINE = "sam_engine"
+            const val PHOTON_LOW_HDR = "photon_low_hdr"
+            const val RUST_RENDER = "rust_render"
             const val NPU_DENOISE = "npu_denoise"
             const val SAMSUNG_TAGS = "samsung_tags"
             const val SEAMLESS_SWITCH = "seamless_switch"
@@ -211,6 +213,8 @@ class CamConfig(private val mActivity: MainActivity) {
             const val PERSISTENT_SESSION = false
             const val VCAM_WHITE_BALANCE = false
             const val SAM_ENGINE = false
+            const val PHOTON_LOW_HDR = false
+            const val RUST_RENDER = false
             const val NPU_DENOISE = true
             const val SAMSUNG_TAGS = false
             const val SEAMLESS_SWITCH = false
@@ -1015,6 +1019,30 @@ class CamConfig(private val mActivity: MainActivity) {
             mActivity.settingsDialog.samEngineToggle.isChecked = value
         }
 
+    var photonLowHdr: Boolean
+        get() {
+            return mActivity.settingsDialog.photonLowHdrToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.PHOTON_LOW_HDR, value)
+            editor.apply()
+
+            mActivity.settingsDialog.photonLowHdrToggle.isChecked = value
+        }
+
+    var rustRender: Boolean
+        get() {
+            return mActivity.settingsDialog.rustRenderToggle.isChecked
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.RUST_RENDER, value)
+            editor.apply()
+
+            mActivity.settingsDialog.rustRenderToggle.isChecked = value
+        }
+
     // Night and PhotoFoto keep the camera open in a Camera2 session of Vcam's own: see BurstSession
     var persistentSession = SettingValues.Default.PERSISTENT_SESSION
         private set
@@ -1589,6 +1617,20 @@ class CamConfig(private val mActivity: MainActivity) {
             )
         }
 
+        if (!commonPref.contains(SettingValues.Key.PHOTON_LOW_HDR)) {
+            editor.putBoolean(
+                SettingValues.Key.PHOTON_LOW_HDR,
+                SettingValues.Default.PHOTON_LOW_HDR
+            )
+        }
+
+        if (!commonPref.contains(SettingValues.Key.RUST_RENDER)) {
+            editor.putBoolean(
+                SettingValues.Key.RUST_RENDER,
+                SettingValues.Default.RUST_RENDER
+            )
+        }
+
         if (!commonPref.contains(SettingValues.Key.PERSISTENT_SESSION)) {
             editor.putBoolean(
                 SettingValues.Key.PERSISTENT_SESSION,
@@ -1707,6 +1749,16 @@ class CamConfig(private val mActivity: MainActivity) {
         samEngine = commonPref.getBoolean(
             SettingValues.Key.SAM_ENGINE,
             SettingValues.Default.SAM_ENGINE
+        )
+
+        photonLowHdr = commonPref.getBoolean(
+            SettingValues.Key.PHOTON_LOW_HDR,
+            SettingValues.Default.PHOTON_LOW_HDR
+        )
+
+        rustRender = commonPref.getBoolean(
+            SettingValues.Key.RUST_RENDER,
+            SettingValues.Default.RUST_RENDER
         )
 
         photonLowLatency = commonPref.getBoolean(

@@ -87,6 +87,8 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     var persistentSessionToggle: MaterialSwitch
     var vcamWhiteBalanceToggle: MaterialSwitch
     var samEngineToggle: MaterialSwitch
+    var photonLowHdrToggle: MaterialSwitch
+    var rustRenderToggle: MaterialSwitch
     var npuToggle: MaterialSwitch
     var whiteBalanceLockToggle: MaterialSwitch
     var samsungTagsToggle: MaterialSwitch
@@ -114,6 +116,8 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var persistentSessionSetting: View
     private var vcamWhiteBalanceSetting: View
     private var samEngineSetting: View
+    private var photonLowHdrSetting: View
+    private var rustRenderSetting: View
     private var npuSetting: View
     private var samsungTagsSetting: View
     private var hdrVideoSetting: View
@@ -376,6 +380,8 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         persistentSessionSetting = binding.persistentSessionSetting
         vcamWhiteBalanceSetting = binding.vcamWhiteBalanceSetting
         samEngineSetting = binding.samEngineSetting
+        photonLowHdrSetting = binding.photonLowHdrSetting
+        rustRenderSetting = binding.rustRenderSetting
         npuSetting = binding.npuSetting
         samsungTagsSetting = binding.samsungTagsSetting
 
@@ -604,6 +610,26 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             true
         }
 
+        photonLowHdrToggle = binding.photonLowHdrSwitch
+        photonLowHdrToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.photonLowHdr = isChecked
+        }
+        binding.photonLowHdrSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            photonLowHdrToggle.dispatchTouchEvent(event)
+            true
+        }
+
+        rustRenderToggle = binding.rustRenderSwitch
+        rustRenderToggle.setOnCheckedChangeListener { _, isChecked ->
+            camConfig.rustRender = isChecked
+        }
+        binding.rustRenderSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            rustRenderToggle.dispatchTouchEvent(event)
+            true
+        }
+
         samsungTagsToggle = binding.samsungTagsSwitch
         samsungTagsToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.samsungTags = isChecked
@@ -802,6 +828,12 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         // Sam Engine's curves were measured on VcamPlus photos
         samEngineSetting.visibility =
             if (camConfig.isPhotonBurst && camConfig.vcamPlusEnabled) View.VISIBLE else View.GONE
+
+        photonLowHdrSetting.visibility =
+            if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
+
+        rustRenderSetting.visibility =
+            if (camConfig.isPhotonBurst) View.VISIBLE else View.GONE
 
         npuSetting.visibility =
             if (!camConfig.isVideoMode && !camConfig.isQRMode) View.VISIBLE else View.GONE

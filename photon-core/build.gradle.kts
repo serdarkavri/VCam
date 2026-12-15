@@ -134,14 +134,21 @@ abstract class PatchPhotonSources : DefaultTask() {
     }
 
     private fun hookBeforeEncode(file: File) {
-        val text = file.readText()
-        val marker = "        StillEncoder.Result still = StillEncoder.encodeStill("
-        check(text.split(marker).size == 2) {
+        var text = file.readText()
+        val renderMarker = "            pipeline.runCapture(output, processingParameters, rendered);"
+        val encodeMarker = "        StillEncoder.Result still = StillEncoder.encodeStill("
+        check(text.split(renderMarker).size == 2 && text.split(encodeMarker).size == 2) {
             "HdrxProcessor changed upstream; update PatchPhotonSources"
         }
-        file.writeText(
-            text.replace(marker, "        com.vcam.photon.PhotonEngine.beforeEncode(rendered);\n$marker")
+        text = text.replace(
+            renderMarker,
+            "            if (com.vcam.photon.PhotonEngine.renderWithRust(" +
+                "output, processingParameters, imageFile, exifData, processingEventsListener, callback)) {\n" +
+                "                return;\n" +
+                "            }\n$renderMarker"
         )
+        text = text.replace(encodeMarker, "        com.vcam.photon.PhotonEngine.beforeEncode(rendered);\n$encodeMarker")
+        file.writeText(text)
     }
 
     // ApplyRes overwrites the result's colour values with the ones Photon's own preview last
@@ -265,6 +272,7 @@ androidComponents {
 
 dependencies {
     implementation(project(":photon-circularbar"))
+    implementation(project(":vcam-render"))
     implementation("de.hdodenhof:circleimageview:3.1.0")
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.constraintlayout)

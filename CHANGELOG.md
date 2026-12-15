@@ -2,6 +2,18 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.33.0
+
+Photon Low HDR (doğal işleme) anahtarı ve 16-bit FP16 RAW → Minimal Rust Render motoru (`:vcam-render` v0.1.0).
+
+- **Low HDR (natural) ayarı:** Photon'un kendi aşırı gölge kaldırma ve yerel HDR düzleştirme katmanlarını kısar (`LocalLaplacian2` kapalı, `AutoExposureCurve` `gainMax=1.35`, `target=104`, `whiteApply=0.2`, `adaptiveWhitePoint=false`, `shadows=0.0`). Kapatıldığında Photon varsayılanları temizce geri yüklenir.
+- **16-bit FP16 RAW → Minimal Rust Render motoru (`:vcam-render`):** ESD4D birleştirme çıktısındaki 16-bit doğrusal FP16 Bayer RAW verisini doğrudan Rust'ta işler ve Photon `PostPipeline`'ı atlar:
+  - IEEE-754 FP16→f32 + çift doğrusal lens gölgeleme (`gainMap`) + beyaz dengesi normalizasyonu
+  - Malvar-He-Cutler 5×5 kenar duyarlı Bayer demosaic (RGGB/GRBG/GBRG/BGGR)
+  - Kamera renk matrisi (`displayMatrix * sensorToProPhoto`) + renk tonu koruyan yumuşak parlak alan omuzu (yapay gölge kaldırma yok) + tam sRGB OETF + döndürme/aynalama
+  - Q98 JPEG + EXIF yazımı ve başarısızlıkta Photon'a güvenli geri dönüş
+- **CI:** `build.yml` ve `release.yml` iş akışlarına `aarch64-linux-android` Rust hedefi ve `cargo test` birim testleri eklendi.
+
 ## v1.32.1
 
 Ön kamera (VcamPlus LUT v6 + Sam Engine v5): boyutlu iç mekân tonu, cilt rengi düzeltmesi ve gürültü kapılı doku netleştirme.

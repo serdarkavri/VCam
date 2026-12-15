@@ -16,5 +16,9 @@ jobs:
           distribution: 'temurin'
           java-version: 25
           cache: gradle
+      - name: Set up Rust Android target and run unit tests
+        run: |
+          rustup target add aarch64-linux-android
+          cargo test --manifest-path vcam-render/rust/Cargo.toml
       - name: Build with Gradle
         run: ./gradlew build --no-daemon

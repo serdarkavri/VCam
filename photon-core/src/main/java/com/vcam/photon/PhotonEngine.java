@@ -1,6 +1,7 @@
 package com.vcam.photon;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCharacteristics;
@@ -23,6 +24,8 @@ import com.particlesdevs.photoncamera.app.PhotonCamera;
 import com.particlesdevs.photoncamera.capture.CaptureController;
 import com.particlesdevs.photoncamera.capture.ZoomController;
 import com.particlesdevs.photoncamera.processing.ImageFrame;
+import com.particlesdevs.photoncamera.processing.ImageSaver;
+import com.particlesdevs.photoncamera.processing.render.Parameters;
 import com.particlesdevs.photoncamera.processing.ProcessingEventsListener;
 import com.particlesdevs.photoncamera.processing.encoder.ImageFormatConfig;
 import com.particlesdevs.photoncamera.processing.encoder.NativeFrame;
@@ -33,12 +36,16 @@ import com.particlesdevs.photoncamera.processing.processor.HdrxProcessor;
 import com.particlesdevs.photoncamera.processing.processor.ProcessorBase;
 import com.particlesdevs.photoncamera.util.Allocator;
 
+import com.vcam.render.RustRenderer;
+
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -134,10 +141,15 @@ public final class PhotonEngine {
         // A frame the camera developed itself just before the burst: VcamPlus takes the colour
         // matrix from it, which RAW-only results lack. May be null.
         final CaptureResult developed;
+        // Dial down Photon's own HDR / local-contrast / shadow-lifting tunables
+        final boolean lowHdr;
+        // Bypass Photon's PostPipeline and render 16-bit FP16 RAW directly in Rust
+        final boolean rustRender;
 
         public Burst(String cameraId, CameraCharacteristics characteristics, TotalCaptureResult result,
                      int rotationDegrees, Style style, List<Frame> frames, CaptureRequest request,
-                     boolean vcamPlus, Bitmap viewfinder, boolean samTone, CaptureResult developed) {
+                     boolean vcamPlus, Bitmap viewfinder, boolean samTone, CaptureResult developed,
+                     boolean lowHdr, boolean rustRender) {
             this.cameraId = cameraId;
             this.characteristics = characteristics;
             this.result = result;
@@ -149,6 +161,8 @@ public final class PhotonEngine {
             this.viewfinder = viewfinder;
             this.samTone = samTone;
             this.developed = developed;
+            this.lowHdr = lowHdr;
+            this.rustRender = rustRender;
         }
     }
 
@@ -162,6 +176,10 @@ public final class PhotonEngine {
     private static volatile String colourReport;
     // What Sam Engine's tone curve did to the last photo, or null
     private static volatile String toneReport;
+    // Whether the active shot renders 16-bit RAW via RustRenderer. PROCESSING_LOCK only.
+    private static boolean rustRenderOfShot;
+    // What RustRenderer did to the last photo, or null
+    private static volatile String renderReport;
 
     /** Which camera colour the photo [process] last returned was developed with, or null. */
     public static String colourSource() {
@@ -176,6 +194,127 @@ public final class PhotonEngine {
     /** What Sam Engine's tone curve did to the photo [process] last returned, or null. */
     public static String toneReport() {
         return toneReport;
+    }
+
+    /** What the minimal Rust RAW renderer did to the photo [process] last returned, or null. */
+    public static String renderReport() {
+        return renderReport;
+    }
+
+    /** Version string of the bundled Rust RAW renderer. */
+    public static String rustVersion() {
+        return RustRenderer.version();
+    }
+
+    /**
+     * Called by HDRX (patched in by PatchPhotonSources) right after ESD4D merge produces the
+     * normalized 16-bit FP16 Bayer buffer. When Rust render is enabled, demosaics and tone-maps
+     * directly in Rust, writes Q98 JPEG + EXIF, and returns true so Photon's PostPipeline is skipped.
+     */
+    public static boolean renderWithRust(
+            ByteBuffer rawF16,
+            Parameters params,
+            Path baseFile,
+            ParseExif.ExifData exifData,
+            ProcessingEventsListener listener,
+            ProcessorBase.ProcessingCallback callback) {
+        if (!rustRenderOfShot || rawF16 == null || params == null || params.rawSize == null) {
+            return false;
+        }
+        if (!RustRenderer.isAvailable()) {
+            Log.w(TAG, "RustRenderer native library unavailable, falling back to Photon PostPipeline");
+            return false;
+        }
+        int width = params.rawSize.x;
+        int height = params.rawSize.y;
+        if (width < 4 || height < 4) return false;
+
+        float[] whitePoint = params.whitePoint != null && params.whitePoint.length >= 3
+                ? params.whitePoint : new float[]{1f, 1f, 1f};
+        float[] sensorToProPhoto = params.sensorToProPhoto != null && params.sensorToProPhoto.length >= 9
+                ? params.sensorToProPhoto : new float[]{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        float[] displayMatrix = params.CCT != null
+                ? params.CCT.matrixFor(whitePoint) : params.proPhotoToSRGB;
+        if (displayMatrix == null || displayMatrix.length < 9) {
+            displayMatrix = new float[]{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        }
+        float[] gainMap = params.hasGainMap ? params.gainMap : null;
+        int mapW = params.mapSize != null ? params.mapSize.x : 0;
+        int mapH = params.mapSize != null ? params.mapSize.y : 0;
+
+        long startMs = System.currentTimeMillis();
+        ByteBuffer rgba = ByteBuffer.allocateDirect(width * height * 4);
+        int rc = RustRenderer.renderFp16Bayer(
+                rawF16, width, height, params.cfaPattern, params.cameraRotation, params.mirror,
+                whitePoint, gainMap, mapW, mapH, sensorToProPhoto, displayMatrix, rgba);
+        if (rc != 0) {
+            Log.w(TAG, "RustRenderer failed (rc=" + rc + "), falling back to Photon PostPipeline");
+            return false;
+        }
+
+        int rot = ((params.cameraRotation % 360) + 360) % 360;
+        int outW = (rot == 90 || rot == 270) ? height : width;
+        int outH = (rot == 90 || rot == 270) ? width : height;
+
+        Path dest = Paths.get(baseFile.toAbsolutePath() + ".jpg");
+        Bitmap bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        try {
+            rgba.rewind();
+            bitmap.copyPixelsFromBuffer(rgba);
+            try (FileOutputStream fos = new FileOutputStream(dest.toFile())) {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 98, fos)) {
+                    throw new IOException("Bitmap.compress returned false");
+                }
+            }
+            if (exifData != null) {
+                ImageSaver.Util.writeJpegExif(dest, outW, outH, 98, exifData);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "RustRenderer JPEG write failed, falling back to Photon PostPipeline", t);
+            return false;
+        } finally {
+            bitmap.recycle();
+        }
+
+        long elapsedMs = System.currentTimeMillis() - startMs;
+        renderReport = "Rust " + RustRenderer.version() + " (" + outW + "x" + outH + ", " + elapsedMs + "ms)";
+        Log.d(TAG, "Rust RAW render finished: " + renderReport);
+        try {
+            listener.onProcessingFinished("Rust RAW Render Finished");
+            listener.notifyImageSavedStatus(true, dest);
+        } catch (Exception e) {
+            Log.w(TAG, "RustRenderer listener notification failed", e);
+        }
+        callback.onFinished();
+        return true;
+    }
+
+    private static final String[] LOW_HDR_KEYS = new String[]{
+            "pref_tunable_locallaplacian2_enabled",
+            "pref_tunable_locallaplacian2_detail",
+            "pref_tunable_autoexposurecurve_gainmax",
+            "pref_tunable_autoexposurecurve_target",
+            "pref_tunable_autoexposurecurve_whiteapply",
+            "pref_tunable_autoexposurecurve_adaptivewhitepointenable",
+            "pref_tunable_moderninitial_basecontrast",
+    };
+
+    private static void applyLowHdrTunables(boolean lowHdr, Settings settings) {
+        SharedPreferences prefs = PhotonCamera.getSettingsManagerStatic().getDefaultPreferences();
+        SharedPreferences.Editor ed = prefs.edit();
+        if (lowHdr) {
+            settings.shadows = 0.0;
+            ed.putBoolean("pref_tunable_locallaplacian2_enabled", false);
+            ed.putString("pref_tunable_locallaplacian2_detail", "0.0");
+            ed.putString("pref_tunable_autoexposurecurve_gainmax", "1.35");
+            ed.putString("pref_tunable_autoexposurecurve_target", "104.0");
+            ed.putString("pref_tunable_autoexposurecurve_whiteapply", "0.2");
+            ed.putBoolean("pref_tunable_autoexposurecurve_adaptivewhitepointenable", false);
+            ed.putString("pref_tunable_moderninitial_basecontrast", "0.05");
+        } else {
+            for (String key : LOW_HDR_KEYS) ed.remove(key);
+        }
+        ed.commit();
     }
 
     /**
@@ -553,6 +692,10 @@ public final class PhotonEngine {
             viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
             colourReport = null;
             toneReport = null;
+            renderReport = null;
+            double prevShadows = settings.shadows;
+            applyLowHdrTunables(burst.lowHdr, settings);
+            rustRenderOfShot = burst.rustRender;
             SamsungColour.begin(burst.vcamPlus, burst.result, burst.developed);
             toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
             Integer iso = burst.result != null
@@ -573,6 +716,8 @@ public final class PhotonEngine {
                         burst.rotationDegrees, burst.characteristics, burst.result,
                         burst.request != null ? burst.request : burst.result.getRequest(), outcome);
             } finally {
+                settings.shadows = prevShadows;
+                rustRenderOfShot = false;
                 viewfinderOfShot = null;
                 toneOfShot = null;
                 isoOfShot = 0;

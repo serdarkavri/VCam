@@ -66,6 +66,8 @@
     <string name="persistent_session">Keep camera open</string>
     <string name="vcam_white_balance">Vcam white balance</string>
     <string name="sam_engine">Sam Engine</string>
+    <string name="photon_low_hdr">Low HDR (natural)</string>
+    <string name="rust_render">Rust RAW render</string>
     <string name="npu_denoise">NPU denoise</string>
     <string name="npu_denoise_test">NPU denoise test</string>
     <string name="samsung_tags">Samsung tags</string>
