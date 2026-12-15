@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.0\0";
+const VERSION_CSTR: &[u8] = b"0.3.1\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -233,10 +233,10 @@ fn highlight_shoulder(v: f32) -> f32 {
 #[inline]
 fn natural_tone_srgb(x: f32) -> f32 {
     let v = x.clamp(0.0, 1.0);
-    // Gentle S-curve (8%) + zero-anchored shadow-midtone lift peaking around v=0.28
+    // Punchier filmic S-curve (14%) + subtle zero-anchored mid-shadow lift (6%) for crisp blacks
     let s = v * v * (3.0 - 2.0 * v);
-    let contrasted = v + 0.08 * (s - v);
-    let lift = 0.14 * v * (1.0 - v) * (1.0 - v);
+    let contrasted = v + 0.14 * (s - v);
+    let lift = 0.06 * v * (1.0 - v) * (1.0 - v);
     (contrasted + lift).clamp(0.0, 1.0)
 }
 
@@ -413,9 +413,11 @@ pub fn render_fp16_bayer(
                 b *= scale;
             }
 
-            let mut sr = natural_tone_srgb(srgb_oetf(r));
-            let mut sg = natural_tone_srgb(srgb_oetf(g));
-            let mut sb = natural_tone_srgb(srgb_oetf(b));
+            // Subtle linear black-point trim to remove faint shadow haze without crushing detail
+            const BLACK_TRIM: f32 = 0.0025;
+            let mut sr = natural_tone_srgb(srgb_oetf((r - BLACK_TRIM).max(0.0)));
+            let mut sg = natural_tone_srgb(srgb_oetf((g - BLACK_TRIM).max(0.0)));
+            let mut sb = natural_tone_srgb(srgb_oetf((b - BLACK_TRIM).max(0.0)));
 
             let y_srgb = 0.299 * sr + 0.587 * sg + 0.114 * sb;
             sr = (y_srgb + (sr - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
@@ -609,7 +611,7 @@ mod tests {
     fn natural_tone_preserves_zero_black() {
         assert_eq!(natural_tone_srgb(0.0), 0.0);
         assert!((natural_tone_srgb(1.0) - 1.0).abs() < 1e-6);
-        assert!(natural_tone_srgb(0.25) > 0.25);
+        assert!(natural_tone_srgb(0.5) > 0.49 && natural_tone_srgb(0.5) < 0.55);
     }
 
     #[test]
