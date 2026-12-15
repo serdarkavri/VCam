@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.1\0";
+const VERSION_CSTR: &[u8] = b"0.3.2\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -231,6 +231,12 @@ fn highlight_shoulder(v: f32) -> f32 {
 ///   foliage remain readable without Photon-style HDR flattening
 /// - Keeps mild S-curve contrast in midtones
 #[inline]
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn natural_tone_srgb(x: f32) -> f32 {
     let v = x.clamp(0.0, 1.0);
     // Punchier filmic S-curve (14%) + subtle zero-anchored mid-shadow lift (6%) for crisp blacks
@@ -238,6 +244,75 @@ fn natural_tone_srgb(x: f32) -> f32 {
     let contrasted = v + 0.14 * (s - v);
     let lift = 0.06 * v * (1.0 - v) * (1.0 - v);
     (contrasted + lift).clamp(0.0, 1.0)
+}
+
+/// Apply tone curve mostly on luminance (75% luma-preserving + 25% per-channel) so contrast
+/// deepens blacks and 3D shading without exaggerating pinkish-red skin chroma.
+#[inline]
+fn apply_tone_luma_preserving(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let pr = natural_tone_srgb(r);
+    let pg = natural_tone_srgb(g);
+    let pb = natural_tone_srgb(b);
+
+    let y = 0.299 * r + 0.587 * g + 0.114 * b;
+    if y <= 1e-5 {
+        return (pr, pg, pb);
+    }
+    let ty = natural_tone_srgb(y);
+    let scale = ty / y;
+    let lr = (r * scale).clamp(0.0, 1.0);
+    let lg = (g * scale).clamp(0.0, 1.0);
+    let lb = (b * scale).clamp(0.0, 1.0);
+
+    (
+        (0.75 * lr + 0.25 * pr).clamp(0.0, 1.0),
+        (0.75 * lg + 0.25 * pg).clamp(0.0, 1.0),
+        (0.75 * lb + 0.25 * pb).clamp(0.0, 1.0),
+    )
+}
+
+/// Gentle portrait skin-hue harmony in sRGB:
+/// Nudges pinkish-red skin tones (+5.5 deg) toward warm golden-peach and softly calms excess
+/// cheek/nose redness (-10% sat) while leaving vivid safety orange (sat > 0.58) and neutrals untouched.
+#[inline]
+fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let max_c = r.max(g).max(b);
+    let min_c = r.min(g).min(b);
+    let delta = max_c - min_c;
+    if delta < 0.02 || max_c < 0.18 || max_c > 0.96 || r < max_c {
+        return (r, g, b);
+    }
+    let sat = delta / max_c;
+    if sat < 0.07 || sat > 0.58 {
+        return (r, g, b);
+    }
+    let h_deg = 60.0 * ((g - b) / delta); // -60..+60 in R-dominant sector
+    if h_deg < -22.0 || h_deg > 24.0 {
+        return (r, g, b);
+    }
+
+    let w_h = smoothstep(-22.0, -5.0, h_deg) * (1.0 - smoothstep(14.0, 24.0, h_deg));
+    let w_s = smoothstep(0.07, 0.14, sat) * (1.0 - smoothstep(0.42, 0.58, sat));
+    let w_l = smoothstep(0.20, 0.32, max_c) * (1.0 - smoothstep(0.86, 0.96, max_c));
+    let w = w_h * w_s * w_l;
+    if w <= 1e-4 {
+        return (r, g, b);
+    }
+
+    let new_h = h_deg + 5.5 * w;
+    let new_sat = sat * (1.0 - 0.10 * w);
+    let new_delta = new_sat * max_c;
+    let nr = max_c;
+    let (ng, nb) = if new_h >= 0.0 {
+        let b_val = max_c - new_delta;
+        let g_val = b_val + new_delta * (new_h / 60.0);
+        (g_val, b_val)
+    } else {
+        let g_val = max_c - new_delta;
+        let b_val = g_val + new_delta * (-new_h / 60.0);
+        (g_val, b_val)
+    };
+    (nr.clamp(0.0, 1.0), ng.clamp(0.0, 1.0), nb.clamp(0.0, 1.0))
 }
 
 /// Backlit-aware conservative exposure gain (1.0 ..= 1.55):
@@ -415,9 +490,15 @@ pub fn render_fp16_bayer(
 
             // Subtle linear black-point trim to remove faint shadow haze without crushing detail
             const BLACK_TRIM: f32 = 0.0025;
-            let mut sr = natural_tone_srgb(srgb_oetf((r - BLACK_TRIM).max(0.0)));
-            let mut sg = natural_tone_srgb(srgb_oetf((g - BLACK_TRIM).max(0.0)));
-            let mut sb = natural_tone_srgb(srgb_oetf((b - BLACK_TRIM).max(0.0)));
+            let er = srgb_oetf((r - BLACK_TRIM).max(0.0));
+            let eg = srgb_oetf((g - BLACK_TRIM).max(0.0));
+            let eb = srgb_oetf((b - BLACK_TRIM).max(0.0));
+
+            let (mut sr, mut sg, mut sb) = apply_tone_luma_preserving(er, eg, eb);
+            let (hr, hg, hb) = skin_harmony_srgb(sr, sg, sb);
+            sr = hr;
+            sg = hg;
+            sb = hb;
 
             let y_srgb = 0.299 * sr + 0.587 * sg + 0.114 * sb;
             sr = (y_srgb + (sr - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);

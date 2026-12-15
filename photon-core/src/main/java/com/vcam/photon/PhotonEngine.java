@@ -683,13 +683,13 @@ public final class PhotonEngine {
             Integer facing = burst.characteristics.get(CameraCharacteristics.LENS_FACING);
             boolean front = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
             String look = null;
-            if (burst.vcamPlus) {
+            if (burst.vcamPlus && !burst.rustRender) {
                 int lift = front ? VcamPlus.faceLift(burst.characteristics, burst.result,
                         burst.frames.get(0).image) : 0;
                 look = VcamPlus.writeLook(context, front, lift, !burst.samTone);
             }
             VcamPlus.select(context, look);
-            viewfinderOfShot = burst.vcamPlus ? burst.viewfinder : null;
+            viewfinderOfShot = (burst.vcamPlus && !burst.rustRender) ? burst.viewfinder : null;
             colourReport = null;
             toneReport = null;
             renderReport = null;
