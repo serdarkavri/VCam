@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.2\0";
+const VERSION_CSTR: &[u8] = b"0.3.3\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -265,9 +265,9 @@ fn apply_tone_luma_preserving(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let lb = (b * scale).clamp(0.0, 1.0);
 
     (
-        (0.75 * lr + 0.25 * pr).clamp(0.0, 1.0),
-        (0.75 * lg + 0.25 * pg).clamp(0.0, 1.0),
-        (0.75 * lb + 0.25 * pb).clamp(0.0, 1.0),
+        (0.40 * lr + 0.60 * pr).clamp(0.0, 1.0),
+        (0.40 * lg + 0.60 * pg).clamp(0.0, 1.0),
+        (0.40 * lb + 0.60 * pb).clamp(0.0, 1.0),
     )
 }
 
@@ -299,8 +299,8 @@ fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
         return (r, g, b);
     }
 
-    let new_h = h_deg + 5.5 * w;
-    let new_sat = sat * (1.0 - 0.10 * w);
+    let new_h = h_deg + 1.5 * w;
+    let new_sat = sat;
     let new_delta = new_sat * max_c;
     let nr = max_c;
     let (ng, nb) = if new_h >= 0.0 {
