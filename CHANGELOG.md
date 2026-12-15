@@ -2,6 +2,13 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.1
+
+Rust RAW render motoru v0.3.7: koyu gölgelerdeki renk beneklenmesi (chroma noise) temizlendi.
+
+- **Gölge chroma yumuşatma (`c < 0.22`):** Sadece koyu gölgelerde çalışan 3×3 chroma filtresi eklendi; parlaklık (luma) ve doku/kenar keskinliği korunurken karanlık bölgelerdeki kırmızı/yeşil/mor renk benekleri temizlenir.
+- **Gölge doygunluk koruması:** `SAT_BOOST` en koyu alanlarda (`y_srgb < 0.05..0.22`) kademeli olarak 1.0'a indirilerek sensör gürültüsünün abartılması önlendi.
+
 ## v1.36.0
 
 "Liquid Glass" ek ayarı (ROADMAP 15.7): More settings > General. Varsayılan kapalı, Android 13 ve üstünde görünür. Cihaz testi bekliyor.

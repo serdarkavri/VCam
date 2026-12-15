@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.6\0";
+const VERSION_CSTR: &[u8] = b"0.3.7\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -512,9 +512,10 @@ pub fn render_fp16_bayer(
             sb = hb;
 
             let y_srgb = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-            sr = (y_srgb + (sr - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
-            sg = (y_srgb + (sg - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
-            sb = (y_srgb + (sb - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
+            let eff_sat = 1.0 + (SAT_BOOST - 1.0) * smoothstep(0.05, 0.22, y_srgb);
+            sr = (y_srgb + (sr - y_srgb) * eff_sat).clamp(0.0, 1.0);
+            sg = (y_srgb + (sg - y_srgb) * eff_sat).clamp(0.0, 1.0);
+            sb = (y_srgb + (sb - y_srgb) * eff_sat).clamp(0.0, 1.0);
 
             let idx = y * width + x;
             srgb_buf[idx * 3] = sr;
@@ -567,9 +568,40 @@ pub fn render_fp16_bayer(
                 0.0
             };
 
-            let sr = ((srgb_buf[idx * 3] + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            let sg = ((srgb_buf[idx * 3 + 1] + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            let sb = ((srgb_buf[idx * 3 + 2] + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let mut r_f = srgb_buf[idx * 3];
+            let mut g_f = srgb_buf[idx * 3 + 1];
+            let mut b_f = srgb_buf[idx * 3 + 2];
+
+            // Shadow-only 3x3 chroma smoothing (preserves pixel luma & edges, removes dark chroma speckles)
+            if c < 0.22 {
+                let w_cnr = (1.0 - smoothstep(0.04, 0.22, c)) * 0.65;
+                let mut ar = 0.0f32;
+                let mut ag = 0.0f32;
+                let mut ab = 0.0f32;
+                for sy in [ym1, y, yp1] {
+                    let row_off = sy * width;
+                    for sx in [xm1, x, xp1] {
+                        let sidx = (row_off + sx) * 3;
+                        ar += srgb_buf[sidx];
+                        ag += srgb_buf[sidx + 1];
+                        ab += srgb_buf[sidx + 2];
+                    }
+                }
+                ar *= 1.0 / 9.0;
+                ag *= 1.0 / 9.0;
+                ab *= 1.0 / 9.0;
+                let ay = 0.299 * ar + 0.587 * ag + 0.114 * ab;
+                let cr = (c + (ar - ay)).clamp(0.0, 1.0);
+                let cg = (c + (ag - ay)).clamp(0.0, 1.0);
+                let cb = (c + (ab - ay)).clamp(0.0, 1.0);
+                r_f += (cr - r_f) * w_cnr;
+                g_f += (cg - g_f) * w_cnr;
+                b_f += (cb - b_f) * w_cnr;
+            }
+
+            let sr = ((r_f + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let sg = ((g_f + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let sb = ((b_f + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
 
             let (mut dx, dy) = match rot {
                 90 => (height - 1 - y, x),
