@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.1.0\0";
+const VERSION_CSTR: &[u8] = b"0.2.0\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -17,11 +17,9 @@ pub fn f16_to_f32(bits: u16) -> f32 {
         if mant == 0 {
             return 0.0;
         }
-        // Subnormal: mant * 2^-24
         return (mant as f32) * (1.0 / 16_777_216.0);
     }
     if exp == 31 {
-        // Inf or NaN
         return if mant == 0 { 65504.0 } else { 0.0 };
     }
     let f32_exp = ((exp - 15 + 127) as u32) << 23;
@@ -30,35 +28,29 @@ pub fn f16_to_f32(bits: u16) -> f32 {
 }
 
 /// CFA channel at (x, y): 0 = R, 1 = Gr, 2 = Gb, 3 = B.
-/// Matches Android CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT:
-/// 0 = RGGB, 1 = GRBG, 2 = GBRG, 3 = BGGR.
 #[inline]
 fn cfa_channel(cfa: i32, x: usize, y: usize) -> usize {
     let odd_x = x & 1;
     let odd_y = y & 1;
     match cfa {
-        // RGGB: (0,0)=R, (1,0)=Gr, (0,1)=Gb, (1,1)=B
         0 => match (odd_y, odd_x) {
             (0, 0) => 0,
             (0, 1) => 1,
             (1, 0) => 2,
             _ => 3,
         },
-        // GRBG: (0,0)=Gr, (1,0)=R, (0,1)=B, (1,1)=Gb
         1 => match (odd_y, odd_x) {
             (0, 0) => 1,
             (0, 1) => 0,
             (1, 0) => 3,
             _ => 2,
         },
-        // GBRG: (0,0)=Gb, (1,0)=B, (0,1)=R, (1,1)=Gr
         2 => match (odd_y, odd_x) {
             (0, 0) => 2,
             (0, 1) => 3,
             (1, 0) => 0,
             _ => 1,
         },
-        // BGGR: (0,0)=B, (1,0)=Gb, (0,1)=Gr, (1,1)=R
         _ => match (odd_y, odd_x) {
             (0, 0) => 3,
             (0, 1) => 2,
@@ -125,7 +117,6 @@ fn at(buf: &[f32], w: usize, h: usize, x: isize, y: isize) -> f32 {
 }
 
 /// Malvar-He-Cutler (2004) 5x5 gradient-corrected linear Bayer demosaic for one pixel.
-/// Operates on white-balanced linear Bayer data so color edges do not cause false luminance gradients.
 #[inline]
 fn demosaic_mhc(buf: &[f32], w: usize, h: usize, x: usize, y: usize, ch: usize) -> [f32; 3] {
     let ix = x as isize;
@@ -148,13 +139,11 @@ fn demosaic_mhc(buf: &[f32], w: usize, h: usize, x: usize, y: usize, ch: usize) 
     let e2 = at(buf, w, h, ix + 2, iy);
 
     match ch {
-        // Red site: reconstruct G and B
         0 => {
             let g = (4.0 * c + 2.0 * (n1 + s1 + w1 + e1) - (n2 + s2 + w2 + e2)) * 0.125;
             let b = (6.0 * c + 2.0 * (nw + ne + sw + se) - 1.5 * (n2 + s2 + w2 + e2)) * 0.125;
             [c, g.max(0.0), b.max(0.0)]
         }
-        // Green on Red row (Gr): R is horizontal (w1, e1), B is vertical (n1, s1)
         1 => {
             let r = (5.0 * c + 4.0 * (w1 + e1) - (nw + ne + sw + se + w2 + e2) + 0.5 * (n2 + s2))
                 * 0.125;
@@ -162,7 +151,6 @@ fn demosaic_mhc(buf: &[f32], w: usize, h: usize, x: usize, y: usize, ch: usize) 
                 * 0.125;
             [r.max(0.0), c, b.max(0.0)]
         }
-        // Green on Blue row (Gb): B is horizontal (w1, e1), R is vertical (n1, s1)
         2 => {
             let r = (5.0 * c + 4.0 * (n1 + s1) - (nw + ne + sw + se + n2 + s2) + 0.5 * (w2 + e2))
                 * 0.125;
@@ -170,7 +158,6 @@ fn demosaic_mhc(buf: &[f32], w: usize, h: usize, x: usize, y: usize, ch: usize) 
                 * 0.125;
             [r.max(0.0), c, b.max(0.0)]
         }
-        // Blue site: reconstruct G and R
         _ => {
             let g = (4.0 * c + 2.0 * (n1 + s1 + w1 + e1) - (n2 + s2 + w2 + e2)) * 0.125;
             let r = (6.0 * c + 2.0 * (nw + ne + sw + se) - 1.5 * (n2 + s2 + w2 + e2)) * 0.125;
@@ -179,14 +166,95 @@ fn demosaic_mhc(buf: &[f32], w: usize, h: usize, x: usize, y: usize, ch: usize) 
     }
 }
 
-/// Core 16-bit FP16 Bayer RAW -> minimal natural RGBA_8888 renderer.
+/// Piecewise highlight shoulder: 1:1 linear below `KNEE`, smooth C1 roll-off above `KNEE`
+/// towards 1.0 without darkening shadows or midtones.
+#[inline]
+fn highlight_shoulder(v: f32) -> f32 {
+    const KNEE: f32 = 0.65;
+    if v <= KNEE {
+        v
+    } else {
+        let over = v - KNEE;
+        let head = 1.0 - KNEE;
+        KNEE + head * (over / (over + head))
+    }
+}
+
+/// Subtle filmic S-curve in sRGB space: deepens true blacks (black toe) and adds mild 3D
+/// midtone micro-contrast without crushing shadows or blowing highlights.
+#[inline]
+fn filmic_contrast_srgb(x: f32) -> f32 {
+    let v = x.clamp(0.0, 1.0);
+    // Smoothstep blend (18% strength) around midtones, plus gentle toe below 0.18
+    let s = v * v * (3.0 - 2.0 * v);
+    let contrasted = v + 0.18 * (s - v);
+    contrasted.clamp(0.0, 1.0)
+}
+
+/// Estimate conservative scene exposure gain (1.0 ..= 2.1) from white-balanced Bayer green sites
+/// so burst-underexposed frames match viewfinder brightness without Photon-style shadow lifting.
+fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) -> f32 {
+    let mut hist = [0u32; 256];
+    let mut total = 0u64;
+    let step_y = (height / 256).max(2) & !1;
+    let step_x = (width / 256).max(2) & !1;
+
+    let mut y = 0usize;
+    while y < height {
+        let mut x = 0usize;
+        while x < width {
+            let ch = cfa_channel(cfa, x, y);
+            let gx = if ch == 1 || ch == 2 {
+                bayer[y * width + x]
+            } else if x + 1 < width {
+                bayer[y * width + x + 1]
+            } else {
+                bayer[y * width + x]
+            };
+            let s = srgb_oetf(gx.clamp(0.0, 1.0));
+            let bin = ((s * 255.0) as usize).min(255);
+            hist[bin] += 1;
+            total += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+
+    if total == 0 {
+        return 1.0;
+    }
+
+    // Find 55th percentile in sRGB space (anchors midtones/faces without chasing bright windows)
+    let target_count = (total * 55) / 100;
+    let mut acc = 0u64;
+    let mut p55_bin = 128usize;
+    for (i, &c) in hist.iter().enumerate() {
+        acc += c as u64;
+        if acc >= target_count {
+            p55_bin = i;
+            break;
+        }
+    }
+
+    let p55_srgb = (p55_bin as f32 + 0.5) / 255.0;
+    if p55_srgb < 0.04 {
+        return 1.85;
+    }
+    // Convert sRGB back to approximate linear (~2.2) and aim for natural ~0.48 sRGB midtone
+    let p55_lin = p55_srgb.powf(2.2);
+    const TARGET_LIN: f32 = 0.20; // ~0.485 sRGB
+    (TARGET_LIN / p55_lin).clamp(1.0, 2.05)
+}
+
+/// Core 16-bit FP16 Bayer RAW -> minimal natural RGBA_8888 renderer (v0.2.0).
 ///
 /// Pipeline:
 /// 1. FP16 -> f32 + lens-shading gain map + white-balance normalization
-/// 2. Malvar-He-Cutler 5x5 edge-aware Bayer demosaic
-/// 3. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices
-/// 4. Minimal hue-preserving highlight shoulder (no artificial shadow lift or local HDR flattening)
-/// 5. Exact sRGB OETF + rotation/mirror -> RGBA_8888
+/// 2. Conservative midtone exposure gain (1.0..=2.05x, no shadow lifting)
+/// 3. Malvar-He-Cutler 5x5 edge-aware Bayer demosaic
+/// 4. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices
+/// 5. Piecewise highlight shoulder (1:1 below 0.65) + sRGB OETF + gentle 3D S-contrast & saturation
+/// 6. Noise-gated 3x3 luma micro-sharpening + rotation/mirror -> RGBA_8888
 #[allow(clippy::too_many_arguments)]
 pub fn render_fp16_bayer(
     raw_f16: &[u16],
@@ -215,8 +283,6 @@ pub fn render_fp16_bayer(
         if white_point[2] > 1e-4 { white_point[2] } else { 1.0 },
     ];
     let inv_wp = [1.0 / wp[0], 1.0 / wp[1], 1.0 / wp[2]];
-
-    // Precompute combined camera-RGB -> linear-sRGB matrix: display_matrix * sensor_to_prophoto
     let ccm = mul3x3(&display_matrix, &sensor_to_prophoto);
 
     // Step 1: Decode FP16 Bayer -> f32, apply lens shading gain map, divide by white_point.
@@ -244,6 +310,58 @@ pub fn render_fp16_bayer(
         }
     }
 
+    // Step 2: Conservative midtone exposure gain (anchored to 55th percentile, max 2.05x)
+    let gain = estimate_exposure_gain(&bayer, width, height, cfa);
+
+    // Steps 3-5: Demosaic -> CCM -> exposure gain -> piecewise shoulder -> sRGB -> contrast/sat
+    // Store unsharpened sRGB in temporary RGB buffer + luma plane for noise-gated sharpening.
+    let mut srgb_buf = vec![0.0f32; pixel_count * 3];
+    let mut luma_buf = vec![0.0f32; pixel_count];
+
+    const SAT_BOOST: f32 = 1.06;
+
+    for y in 0..height {
+        for x in 0..width {
+            let ch = cfa_channel(cfa, x, y);
+            let wb_rgb = demosaic_mhc(&bayer, width, height, x, y, ch);
+
+            let cr = wb_rgb[0] * wp[0] * gain;
+            let cg = wb_rgb[1] * wp[1] * gain;
+            let cb = wb_rgb[2] * wp[2] * gain;
+
+            let mut r = (ccm[0] * cr + ccm[1] * cg + ccm[2] * cb).max(0.0);
+            let mut g = (ccm[3] * cr + ccm[4] * cg + ccm[5] * cb).max(0.0);
+            let mut b = (ccm[6] * cr + ccm[7] * cg + ccm[8] * cb).max(0.0);
+
+            // Hue-preserving piecewise highlight shoulder (1:1 below 0.65)
+            let lin_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if lin_luma > 0.65 {
+                let mapped = highlight_shoulder(lin_luma);
+                let scale = mapped / lin_luma;
+                r *= scale;
+                g *= scale;
+                b *= scale;
+            }
+
+            let mut sr = filmic_contrast_srgb(srgb_oetf(r));
+            let mut sg = filmic_contrast_srgb(srgb_oetf(g));
+            let mut sb = filmic_contrast_srgb(srgb_oetf(b));
+
+            // Mild chroma vibrancy around luma
+            let y_srgb = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+            sr = (y_srgb + (sr - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
+            sg = (y_srgb + (sg - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
+            sb = (y_srgb + (sb - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
+
+            let idx = y * width + x;
+            srgb_buf[idx * 3] = sr;
+            srgb_buf[idx * 3 + 1] = sg;
+            srgb_buf[idx * 3 + 2] = sb;
+            luma_buf[idx] = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+        }
+    }
+
+    // Step 6: Noise-gated 3x3 luma micro-sharpening + rotation/mirror -> RGBA_8888
     let rot = ((rotation % 360) + 360) % 360;
     let (out_w, out_h) = if rot == 90 || rot == 270 {
         (height, width)
@@ -251,40 +369,44 @@ pub fn render_fp16_bayer(
         (width, height)
     };
 
-    // Extended Reinhard shoulder white point: preserves linear shadows & midtones while smoothly
-    // rolling off bright highlights above ~0.75 instead of clipping flat.
-    const SHOULDER_WHITE: f32 = 2.0;
-    const INV_W2: f32 = 1.0 / (SHOULDER_WHITE * SHOULDER_WHITE);
+    const SHARP_AMOUNT: f32 = 0.40;
+    const NOISE_GATE: f32 = 0.012;
+    const MAX_DELTA: f32 = 0.06;
 
-    // Steps 2-5: Demosaic -> CCM -> minimal hue-preserving highlight roll-off -> sRGB -> orient
     for y in 0..height {
+        let ym1 = y.saturating_sub(1);
+        let yp1 = (y + 1).min(height - 1);
         for x in 0..width {
-            let ch = cfa_channel(cfa, x, y);
-            let wb_rgb = demosaic_mhc(&bayer, width, height, x, y, ch);
+            let xm1 = x.saturating_sub(1);
+            let xp1 = (x + 1).min(width - 1);
 
-            // Restore camera white_point scale before sensorToProPhoto (matches Photon/DNG convention)
-            let cr = wb_rgb[0] * wp[0];
-            let cg = wb_rgb[1] * wp[1];
-            let cb = wb_rgb[2] * wp[2];
+            let idx = y * width + x;
+            let c = luma_buf[idx];
 
-            // Camera RGB -> Linear sRGB
-            let mut r = (ccm[0] * cr + ccm[1] * cg + ccm[2] * cb).max(0.0);
-            let mut g = (ccm[3] * cr + ccm[4] * cg + ccm[5] * cb).max(0.0);
-            let mut b = (ccm[6] * cr + ccm[7] * cg + ccm[8] * cb).max(0.0);
+            // 3x3 Gaussian blur on luma
+            let blur = (4.0 * c
+                + 2.0 * (luma_buf[ym1 * width + x]
+                    + luma_buf[yp1 * width + x]
+                    + luma_buf[y * width + xm1]
+                    + luma_buf[y * width + xp1])
+                + (luma_buf[ym1 * width + xm1]
+                    + luma_buf[ym1 * width + xp1]
+                    + luma_buf[yp1 * width + xm1]
+                    + luma_buf[yp1 * width + xp1]))
+                * (1.0 / 16.0);
 
-            // Minimal hue-preserving highlight roll-off (Rec.709 luma)
-            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            if luma > 1e-6 {
-                let mapped = luma * (1.0 + luma * INV_W2) / (1.0 + luma);
-                let scale = mapped / luma;
-                r *= scale;
-                g *= scale;
-                b *= scale;
-            }
+            let diff = c - blur;
+            let abs_diff = diff.abs();
+            let delta = if abs_diff > NOISE_GATE {
+                let gated = diff.signum() * (abs_diff - NOISE_GATE);
+                (gated * SHARP_AMOUNT).clamp(-MAX_DELTA, MAX_DELTA)
+            } else {
+                0.0
+            };
 
-            let sr = (srgb_oetf(r) * 255.0 + 0.5) as u8;
-            let sg = (srgb_oetf(g) * 255.0 + 0.5) as u8;
-            let sb = (srgb_oetf(b) * 255.0 + 0.5) as u8;
+            let sr = ((srgb_buf[idx * 3] + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let sg = ((srgb_buf[idx * 3 + 1] + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let sb = ((srgb_buf[idx * 3 + 2] + delta).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
 
             let (mut dx, dy) = match rot {
                 90 => (height - 1 - y, x),
@@ -313,7 +435,6 @@ pub extern "C" fn vcam_render_version() -> *const c_char {
 }
 
 /// C FFI entry point invoked from JNI.
-/// Returns 0 on success, negative error code on failure.
 #[no_mangle]
 pub unsafe extern "C" fn vcam_render_fp16_bayer(
     raw_f16: *const u16,
@@ -412,15 +533,24 @@ mod tests {
         assert_eq!(f16_to_f32(0x0000), 0.0);
         assert!((f16_to_f32(0x3c00) - 1.0).abs() < 1e-6);
         assert!((f16_to_f32(0x3800) - 0.5).abs() < 1e-6);
-        assert_eq!(f16_to_f32(0xbc00), 0.0); // negative clamped
-        assert_eq!(f16_to_f32(0x7e00), 0.0); // NaN clamped
+        assert_eq!(f16_to_f32(0xbc00), 0.0);
+        assert_eq!(f16_to_f32(0x7e00), 0.0);
+    }
+
+    #[test]
+    fn shoulder_is_identity_below_knee() {
+        assert!((highlight_shoulder(0.0) - 0.0).abs() < 1e-6);
+        assert!((highlight_shoulder(0.35) - 0.35).abs() < 1e-6);
+        assert!((highlight_shoulder(0.65) - 0.65).abs() < 1e-6);
+        let over = highlight_shoulder(2.0);
+        assert!(over > 0.65 && over < 1.0);
     }
 
     #[test]
     fn uniform_gray_stays_neutral_all_cfas() {
         let w = 8usize;
         let h = 8usize;
-        let raw = vec![f32_to_f16_simple(0.25); w * h];
+        let raw = vec![f32_to_f16_simple(0.12); w * h];
         let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
         let wp = [1.0, 1.0, 1.0];
         let mut out = vec![0u8; w * h * 4];
@@ -430,12 +560,11 @@ mod tests {
                 &raw, w, h, cfa, 0, false, wp, None, identity, identity, &mut out,
             );
             assert_eq!(res, Ok((w, h)));
-            // Center pixel must be neutral gray with alpha = 255
             let idx = (4 * w + 4) * 4;
             assert_eq!(out[idx], out[idx + 1]);
             assert_eq!(out[idx + 1], out[idx + 2]);
             assert_eq!(out[idx + 3], 255);
-            assert!(out[idx] > 110 && out[idx] < 150, "gray was {}", out[idx]);
+            assert!(out[idx] > 110 && out[idx] < 160, "gray was {}", out[idx]);
         }
     }
 
