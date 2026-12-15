@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.4\0";
+const VERSION_CSTR: &[u8] = b"0.3.5\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -299,7 +299,7 @@ fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
         return (r, g, b);
     }
 
-    let new_h = h_deg + 2.5 * w;
+    let new_h = h_deg + 3.2 * w;
     let new_sat = (sat * (1.0 + 0.08 * w)).min(0.58);
     let new_delta = new_sat * max_c;
     let nr = max_c;
@@ -465,15 +465,15 @@ pub fn render_fp16_bayer(
             let mut b = (ccm[6] * cr + ccm[7] * cg + ccm[8] * cb).max(0.0);
 
             let lin_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            if lin_luma > 0.85 || (wb_max > 0.96 && wb_min > 0.55) {
-                let luma_desat = ((lin_luma - 0.85) / 0.65).clamp(0.0, 1.0);
-                let clip_desat = if wb_max > 0.96 && wb_min > 0.55 {
-                    ((wb_max - 0.96) / 0.25).clamp(0.0, 1.0)
+            if lin_luma > 1.35 || (wb_min > 0.88 && wb_max > 1.05) {
+                let luma_desat = ((lin_luma - 1.35) / 0.85).clamp(0.0, 1.0);
+                let clip_desat = if wb_min > 0.88 && wb_max > 1.05 {
+                    ((wb_min - 0.88) / 0.25).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
                 let t = luma_desat.max(clip_desat);
-                let w = lin_luma.max(wb_max * gain);
+                let w = lin_luma;
                 r += (w - r) * t;
                 g += (w - g) * t;
                 b += (w - b) * t;
