@@ -210,13 +210,13 @@ class CamConfig(private val mActivity: MainActivity) {
             // Off until the S25 Ultra save path is verified on a real device
             const val ULTRA_HDR = false
             const val NATURAL_PROCESSING = false
-            const val PHOTOFOTO_HDR = false
+            const val PHOTOFOTO_HDR = true
             const val PHOTON_LOW_LATENCY = false
             const val PERSISTENT_SESSION = false
             const val VCAM_WHITE_BALANCE = false
             const val SAM_ENGINE = false
             const val PHOTON_LOW_HDR = false
-            const val RUST_RENDER = false
+            const val RUST_RENDER = true
             const val NPU_DENOISE = true
             const val SAMSUNG_TAGS = false
             const val SEAMLESS_SWITCH = false

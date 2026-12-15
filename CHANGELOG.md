@@ -2,6 +2,12 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.2
+
+En iyi fotoğraf çekimi için varsayılan motor ayarları güncellendi (`CamConfig.kt`).
+
+- **Varsayılan aktif motorlar:** `PHOTON_ENGINE = true`, `RUST_RENDER = true`, `NPU_DENOISE = true` ve `PHOTOFOTO_HDR = true` (Enhanced dynamic range) temiz kurulumlarda ve sıfırlamalarda varsayılan olarak açık gelir.
+
 ## v1.36.1
 
 Rust RAW render motoru v0.3.7: koyu gölgelerdeki renk beneklenmesi (chroma noise) temizlendi.
