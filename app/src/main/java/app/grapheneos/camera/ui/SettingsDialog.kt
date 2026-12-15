@@ -131,6 +131,8 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     // frame the panel is drawn in.
     private val sizedForRegion = Rect()
 
+    private var isSideways = false
+
     private var moreSettingsButton: View
 
     // What the mode strip wears in activity_main.xml, to give back after self illumination
@@ -204,8 +206,6 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         )
 
         settingsFrame = binding.settingsFrame
-
-        binding.root.viewTreeObserver.addOnPreDrawListener { updatePanelRegion() }
 
         // The preview belongs to the activity's window, so resizing it schedules no traversal in
         // this one: without this the panel would keep the bounds of the preview it was opened over.
@@ -602,6 +602,9 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
      * have its aspect ratio toggled, while it is open rather than between [show]s.
      */
     private fun updatePanelRegion(): Boolean {
+        // Without a window the panel has no position to measure the preview against
+        if (!binding.root.isAttachedToWindow) return true
+
         val region = previewRegion() ?: return true
         if (region == sizedForRegion) {
             return true
@@ -626,6 +629,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         return false
     }
 
+    /** Follows the phone: [angle] is what the panel is being turned to. */
+    fun onRotated(angle: Float) {
+        val sideways = angle % 180f != 0f
+        if (sideways == isSideways) return
+        isSideways = sideways
+        if (isShowing) {
+            resize()
+            mScrollViewContent.requestLayout()
+        }
+    }
+
     private fun resize() {
         mScrollViewContent.viewTreeObserver.addOnGlobalLayoutListener(object :
             ViewTreeObserver.OnGlobalLayoutListener {
@@ -637,9 +651,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                     mActivity.resources.getDimensionPixelSize(R.dimen.settings_dialog_horizontal_margin)
                 val regionHeight = previewRegion()?.height() ?: binding.root.measuredHeight
 
-                // A little taller than wide, which leaves some of the preview to judge a setting by
-                val maxPanelHeight =
+                // A little taller than wide, which leaves some of the preview to judge a setting
+                // by. On its side the panel stands across the screen and has only that much room.
+                val maxPanelHeight = if (isSideways) {
+                    dialog.width
+                } else {
                     (dialog.width * 5 / 4).coerceAtMost(regionHeight - margin * 2)
+                }
                 val availableHeight = maxPanelHeight - (dialog.height - mScrollView.height)
 
                 mScrollView.layoutParams = mScrollView.layoutParams.also {
@@ -1131,6 +1149,8 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
         mActivity.settingsIcon.visibility = View.INVISIBLE
         super.show()
+        // Every show() makes a new window, and the observer goes away with the old one
+        binding.root.viewTreeObserver.addOnPreDrawListener { updatePanelRegion() }
         backCallback.isEnabled = true
 
         slideDialogDown()

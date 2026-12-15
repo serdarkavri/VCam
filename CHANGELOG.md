@@ -9,6 +9,7 @@ Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 - **Cam yüzeyler:** sol üst ok düğmesi, kamera çevirme düğmesi ve hızlı ayar kutusu. Cam, arkasındaki canlı vizörü kenarlarda büker ve renkleri hafifçe ayırır, ortada bulanıklaştırır. Kenarda ışık çizgisi var, basınca parlar (`ui/ViewfinderGlass.kt`).
 - **Nasıl:** vizör ayrı bir yüzeyde çizildiği için saniyede en çok 30 kez 1/6 boyutta kopyalanır (video kaydında 10 kez), AGSL gölgelendirici bu kopyayı kırar. Uygulama arka plandayken ya da cam görünmüyorken kopya alınmaz.
 - **Okunabilirlik:** kutu camı koyu tonlu, satırları daha koyu.
+- **Düzeltme (ayar kutusu):** telefon yan tutulunca kutu ekrana sığmıyor, başlık ve üç nokta dışarıda kalıyordu. "16:9" yazısı iki satıra bölünüyordu. Kutu kapalıyken görüntü oranı değişirse bir sonraki açılışta 96 piksel aşağıda duruyordu.
 
 ## v1.35.0
 

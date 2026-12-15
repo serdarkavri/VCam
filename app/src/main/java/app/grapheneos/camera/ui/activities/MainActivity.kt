@@ -1706,6 +1706,7 @@ open class MainActivity : AppCompatActivity(),
         rotateView(zoomInIcon, iconRotation)
         rotateView(zoomOutIcon, iconRotation)
         rotateView(settingsDialog.settingsFrame, iconRotation)
+        settingsDialog.onRotated(iconRotation)
 
         rotateView(micOffIcon, iconRotation)
         rotateView(muteToggle, iconRotation)
