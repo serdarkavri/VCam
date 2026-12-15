@@ -2,6 +2,13 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.3
+
+Rust RAW render motoru v0.3.8: karanlık köşelerdeki morarma (magenta cast) ve düşük ışık renk gürültüsü giderildi.
+
+- **Karanlık köşe morluk baskılama (`y_srgb < 0.22`):** Sensör karanlık akımı ve lens gölgeleme çarpanının gölgelerde oluşturduğu mor/macenta taşması (`R > G && B > G`) nötrlenerek gerçek siyaha çekildi (cilt tonu ve parlak mor alanlar etkilenmez).
+- **Derin gölge doygunluk sınırı & geniş chroma yumuşatma:** `y < 0.14` altında chroma yumuşakça dengelendi ve gölge chroma filtresi 5×5 (adım-2) alana genişletildi.
+
 ## v1.36.2
 
 En iyi fotoğraf çekimi için varsayılan motor ayarları güncellendi (`CamConfig.kt`).

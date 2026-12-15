@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.7\0";
+const VERSION_CSTR: &[u8] = b"0.3.8\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -512,10 +512,19 @@ pub fn render_fp16_bayer(
             sb = hb;
 
             let y_srgb = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-            let eff_sat = 1.0 + (SAT_BOOST - 1.0) * smoothstep(0.05, 0.22, y_srgb);
-            sr = (y_srgb + (sr - y_srgb) * eff_sat).clamp(0.0, 1.0);
-            sg = (y_srgb + (sg - y_srgb) * eff_sat).clamp(0.0, 1.0);
-            sb = (y_srgb + (sb - y_srgb) * eff_sat).clamp(0.0, 1.0);
+            // Suppress deep-shadow sensor chroma & purple/magenta corner cast (R > G && B > G)
+            if y_srgb < 0.22 && sr > sg && sb > sg {
+                let w_purp = (1.0 - smoothstep(0.05, 0.22, y_srgb)) * 0.72;
+                let excess = sr.min(sb) - sg;
+                sr = (sr - excess * w_purp).max(0.0);
+                sb = (sb - excess * w_purp).max(0.0);
+            }
+            let y_adj = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+            let shadow_chroma = smoothstep(0.015, 0.14, y_adj).max(0.32);
+            let eff_sat = shadow_chroma * (1.0 + (SAT_BOOST - 1.0) * smoothstep(0.05, 0.22, y_adj));
+            sr = (y_adj + (sr - y_adj) * eff_sat).clamp(0.0, 1.0);
+            sg = (y_adj + (sg - y_adj) * eff_sat).clamp(0.0, 1.0);
+            sb = (y_adj + (sb - y_adj) * eff_sat).clamp(0.0, 1.0);
 
             let idx = y * width + x;
             srgb_buf[idx * 3] = sr;
@@ -572,15 +581,19 @@ pub fn render_fp16_bayer(
             let mut g_f = srgb_buf[idx * 3 + 1];
             let mut b_f = srgb_buf[idx * 3 + 2];
 
-            // Shadow-only 3x3 chroma smoothing (preserves pixel luma & edges, removes dark chroma speckles)
+            // Shadow-only 5x5 stride-2 chroma smoothing (clears wider low-light blotches, preserves luma)
             if c < 0.22 {
-                let w_cnr = (1.0 - smoothstep(0.04, 0.22, c)) * 0.65;
+                let w_cnr = (1.0 - smoothstep(0.04, 0.22, c)) * 0.75;
+                let ym2 = y.saturating_sub(2);
+                let yp2 = (y + 2).min(height - 1);
+                let xm2 = x.saturating_sub(2);
+                let xp2 = (x + 2).min(width - 1);
                 let mut ar = 0.0f32;
                 let mut ag = 0.0f32;
                 let mut ab = 0.0f32;
-                for sy in [ym1, y, yp1] {
+                for sy in [ym2, y, yp2] {
                     let row_off = sy * width;
-                    for sx in [xm1, x, xp1] {
+                    for sx in [xm2, x, xp2] {
                         let sidx = (row_off + sx) * 3;
                         ar += srgb_buf[sidx];
                         ag += srgb_buf[sidx + 1];
