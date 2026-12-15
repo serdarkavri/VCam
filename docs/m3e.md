@@ -54,3 +54,13 @@ Every control keeps its `contentDescription` / state text (`setFlipCameraIcon`, 
 1. `bash tools/resvalidate/check_res.sh` (aapt2 over app + dependency resources; setup in the script header) after every resource edit.
 2. `git diff` for removed/retyped view ids, grep the Kotlin for each.
 3. CI (`gh run watch`), then the release APK on the S25 Ultra and `screencap` of each screen (`su -c`). Anything not seen on screen is reported as not verified.
+
+## 15.3 notes (quick settings panel, verified in the Material 1.14.0 AAR)
+
+Code that touches the five panel toggles (`SettingsDialog.kt` lines 64-68, 210-270, 1185-1262; `CamConfig.kt` lines 1402, 1415, 3173, 3235 use `locToggle.isChecked`/`torchToggle.isChecked`):
+
+- `locToggle`, `aRToggle`, `torchToggle` are `ToggleButton`, `flashToggle`, `gridToggle` are `ImageView` (`setImageResource` with 4-state `grid_*_circle` / 3-state `flash_*_circle` drawables). Target: all five `MaterialButton` (`isChecked` stays, so `CamConfig` keeps compiling); flash and grid are multi-state, so they use `setIconResource` + a checked look only when not "off".
+- `Widget.Material3Expressive.Button.IconButton.Tonal` + `SizeOverlay.Material3Expressive.Button.IconButton.Medium.Square`: 24dp icon, 16dp padding (56dp), idle shape `?attr/shapeAppearanceCornerLarge` (square), checked shape = full (circle), pressed `shapeAppearanceCornerMedium`. Shape morph is built in (`containerShapeChecked`), no custom animator needed.
+- Panel background tint is code, not XML: `SettingsDialog.kt` ~673-683 (`settings_bg` tinted black alpha 150). Replace with a `colorSurfaceContainer` fill, 28dp corners; keep `resize()` maths (it reads `moreSettingsButton.height`).
+- Rows: `MaterialSwitch` + `settings_dialog_switch_height` / `settings_dialog_switch_scale` (scaleX/Y hack). Expressive switch: `app:thumbIcon` check/close, drop the scale hack if the 52dp track fits.
+- Pixel 10.1: "More settings" moved to an ellipsis at the top right of the sheet (sheet gets shorter). `more_settings` is a `TextView` below the panel today (id kept; its click handler is on `moreSettingsButton: View`).
