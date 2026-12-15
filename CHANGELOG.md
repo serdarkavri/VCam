@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.33.3
+
+Rust RAW render motoru v0.3.0: yönlü (Hamilton-Adams) demosaic, ters ışık yüz/gölge dengesi ve gölge gürültüsü koruması.
+
+- **2 geçişli yönlü demosaic (Hamilton-Adams):** Yeşil kanalı yatay/dikey kenar gradyanına göre, R/B kanallarını renk farkı (`R-G`, `B-G`) üzerinden enterpole eder; tel örgü, ince dallar ve saç tellerinde renk saçaklanmasını azaltır.
+- **Ters ışık dengesi & siyah korumalı nefes eğrisi:** Pozlama ölçümü 38. ve 55. yüzdeliği harmanlar (`1.0x–1.55x`); sıfır siyahı bozmadan koyu-orta tonlara hafif nefes payı vererek gökyüzü önündeki yüzleri ve koyu ağaç yapraklarını okunur kılar.
+- **Gölgede azaltılmış keskinleştirme:** Koyu gölgelerde (`luma < 0.25`) keskinleştirme gücü %35'e iner; orta ve parlak tonlar tam netlikte kalır.
+
 ## v1.33.2
 
 Rust RAW render motoru v0.2.1: derin turuncu/cilt renk koruması ve güneş kırpılma (magenta) düzeltmesi.

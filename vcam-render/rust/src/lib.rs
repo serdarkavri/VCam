@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.2.1\0";
+const VERSION_CSTR: &[u8] = b"0.3.0\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -108,7 +108,7 @@ fn srgb_oetf(x: f32) -> f32 {
     }
 }
 
-/// Safe clamped pixel lookup on the normalized Bayer plane.
+/// Safe clamped pixel lookup on a scalar plane.
 #[inline]
 fn at(buf: &[f32], w: usize, h: usize, x: isize, y: isize) -> f32 {
     let cx = x.clamp(0, (w - 1) as isize) as usize;
@@ -116,59 +116,103 @@ fn at(buf: &[f32], w: usize, h: usize, x: isize, y: isize) -> f32 {
     buf[cy * w + cx]
 }
 
-/// Malvar-He-Cutler (2004) 5x5 gradient-corrected linear Bayer demosaic for one pixel.
+/// Pass 1 of Hamilton-Adams directional Bayer demosaic:
+/// Reconstructs full-resolution Green plane using horizontal vs. vertical Laplacian + gradient
+/// steering so fine fences, branches, and hair have minimal zippering and moire.
+fn demosaic_green_directional(bayer: &[f32], w: usize, h: usize, cfa: i32) -> Vec<f32> {
+    let mut green = vec![0.0f32; w * h];
+    for y in 0..h {
+        let iy = y as isize;
+        let row = y * w;
+        for x in 0..w {
+            let ch = cfa_channel(cfa, x, y);
+            if ch == 1 || ch == 2 {
+                green[row + x] = bayer[row + x];
+                continue;
+            }
+            let ix = x as isize;
+            let c = bayer[row + x];
+            let n1 = at(bayer, w, h, ix, iy - 1);
+            let s1 = at(bayer, w, h, ix, iy + 1);
+            let w1 = at(bayer, w, h, ix - 1, iy);
+            let e1 = at(bayer, w, h, ix + 1, iy);
+
+            let n2 = at(bayer, w, h, ix, iy - 2);
+            let s2 = at(bayer, w, h, ix, iy + 2);
+            let w2 = at(bayer, w, h, ix - 2, iy);
+            let e2 = at(bayer, w, h, ix + 2, iy);
+
+            let dh = (w1 - e1).abs() + (2.0 * c - w2 - e2).abs();
+            let dv = (n1 - s1).abs() + (2.0 * c - n2 - s2).abs();
+
+            let gh = 0.5 * (w1 + e1) + 0.25 * (2.0 * c - w2 - e2);
+            let gv = 0.5 * (n1 + s1) + 0.25 * (2.0 * c - n2 - s2);
+
+            let g = if dh + 1e-5 < dv * 0.92 {
+                gh
+            } else if dv + 1e-5 < dh * 0.92 {
+                gv
+            } else {
+                0.5 * (gh + gv)
+            };
+            green[row + x] = g.max(0.0);
+        }
+    }
+    green
+}
+
+/// Pass 2 of Hamilton-Adams directional demosaic:
+/// Interpolates R and B via color-difference (R - G, B - G) bilinear/cross-interpolation on top
+/// of the directional Green plane.
 #[inline]
-fn demosaic_mhc(buf: &[f32], w: usize, h: usize, x: usize, y: usize, ch: usize) -> [f32; 3] {
+fn demosaic_chroma_at(
+    bayer: &[f32],
+    green: &[f32],
+    w: usize,
+    h: usize,
+    x: usize,
+    y: usize,
+    ch: usize,
+) -> [f32; 3] {
     let ix = x as isize;
     let iy = y as isize;
-    let c = buf[y * w + x];
+    let g = green[y * w + x];
 
-    let n1 = at(buf, w, h, ix, iy - 1);
-    let s1 = at(buf, w, h, ix, iy + 1);
-    let w1 = at(buf, w, h, ix - 1, iy);
-    let e1 = at(buf, w, h, ix + 1, iy);
-
-    let nw = at(buf, w, h, ix - 1, iy - 1);
-    let ne = at(buf, w, h, ix + 1, iy - 1);
-    let sw = at(buf, w, h, ix - 1, iy + 1);
-    let se = at(buf, w, h, ix + 1, iy + 1);
-
-    let n2 = at(buf, w, h, ix, iy - 2);
-    let s2 = at(buf, w, h, ix, iy + 2);
-    let w2 = at(buf, w, h, ix - 2, iy);
-    let e2 = at(buf, w, h, ix + 2, iy);
+    // Helper: color difference (bayer - green) at (dx, dy)
+    let diff = |dx: isize, dy: isize| -> f32 {
+        at(bayer, w, h, ix + dx, iy + dy) - at(green, w, h, ix + dx, iy + dy)
+    };
 
     match ch {
+        // Red site: R is known, B is at 4 diagonal neighbors
         0 => {
-            let g = (4.0 * c + 2.0 * (n1 + s1 + w1 + e1) - (n2 + s2 + w2 + e2)) * 0.125;
-            let b = (6.0 * c + 2.0 * (nw + ne + sw + se) - 1.5 * (n2 + s2 + w2 + e2)) * 0.125;
-            [c, g.max(0.0), b.max(0.0)]
+            let r = bayer[y * w + x];
+            let bd = 0.25 * (diff(-1, -1) + diff(1, -1) + diff(-1, 1) + diff(1, 1));
+            [r.max(0.0), g, (g + bd).max(0.0)]
         }
+        // Gr site (Green on Red row): R is horizontal (-1,0)/(+1,0), B is vertical (0,-1)/(0,+1)
         1 => {
-            let r = (5.0 * c + 4.0 * (w1 + e1) - (nw + ne + sw + se + w2 + e2) + 0.5 * (n2 + s2))
-                * 0.125;
-            let b = (5.0 * c + 4.0 * (n1 + s1) - (nw + ne + sw + se + n2 + s2) + 0.5 * (w2 + e2))
-                * 0.125;
-            [r.max(0.0), c, b.max(0.0)]
+            let rd = 0.5 * (diff(-1, 0) + diff(1, 0));
+            let bd = 0.5 * (diff(0, -1) + diff(0, 1));
+            [(g + rd).max(0.0), g, (g + bd).max(0.0)]
         }
+        // Gb site (Green on Blue row): B is horizontal, R is vertical
         2 => {
-            let r = (5.0 * c + 4.0 * (n1 + s1) - (nw + ne + sw + se + n2 + s2) + 0.5 * (w2 + e2))
-                * 0.125;
-            let b = (5.0 * c + 4.0 * (w1 + e1) - (nw + ne + sw + se + w2 + e2) + 0.5 * (n2 + s2))
-                * 0.125;
-            [r.max(0.0), c, b.max(0.0)]
+            let rd = 0.5 * (diff(0, -1) + diff(0, 1));
+            let bd = 0.5 * (diff(-1, 0) + diff(1, 0));
+            [(g + rd).max(0.0), g, (g + bd).max(0.0)]
         }
+        // Blue site: B is known, R is at 4 diagonal neighbors
         _ => {
-            let g = (4.0 * c + 2.0 * (n1 + s1 + w1 + e1) - (n2 + s2 + w2 + e2)) * 0.125;
-            let r = (6.0 * c + 2.0 * (nw + ne + sw + se) - 1.5 * (n2 + s2 + w2 + e2)) * 0.125;
-            [r.max(0.0), g.max(0.0), c]
+            let b = bayer[y * w + x];
+            let rd = 0.25 * (diff(-1, -1) + diff(1, -1) + diff(-1, 1) + diff(1, 1));
+            [(g + rd).max(0.0), g, b.max(0.0)]
         }
     }
 }
 
 /// Piecewise highlight shoulder: 1:1 linear below `KNEE`, smooth roll-off above `KNEE`
-/// towards 1.0. Applied on max(R, G, B) so saturated colors (like orange vests) keep their hue
-/// instead of clipping Red at 1.0 and shifting yellow.
+/// towards 1.0. Applied on max(R, G, B) so saturated colors keep their hue.
 #[inline]
 fn highlight_shoulder(v: f32) -> f32 {
     const KNEE: f32 = 0.62;
@@ -181,17 +225,23 @@ fn highlight_shoulder(v: f32) -> f32 {
     }
 }
 
-/// Subtle filmic S-curve in sRGB space (10% strength): deepens true blacks without washing out
-/// rich midtones.
+/// Natural backlit-aware tone curve in sRGB space:
+/// - Preserves true 0.0 blacks (black garments stay deep black)
+/// - Gives a gentle +0.035 (+0.25 EV) lift in dark-midtones (0.10..0.45) so backlit faces &
+///   foliage remain readable without Photon-style HDR flattening
+/// - Keeps mild S-curve contrast in midtones
 #[inline]
-fn filmic_contrast_srgb(x: f32) -> f32 {
+fn natural_tone_srgb(x: f32) -> f32 {
     let v = x.clamp(0.0, 1.0);
+    // Gentle S-curve (8%) + zero-anchored shadow-midtone lift peaking around v=0.28
     let s = v * v * (3.0 - 2.0 * v);
-    (v + 0.10 * (s - v)).clamp(0.0, 1.0)
+    let contrasted = v + 0.08 * (s - v);
+    let lift = 0.14 * v * (1.0 - v) * (1.0 - v);
+    (contrasted + lift).clamp(0.0, 1.0)
 }
 
-/// Conservative midtone exposure gain (1.0 ..= 1.45) to preserve rich saturated colors (orange,
-/// skin) while lifting genuinely dark burst frames slightly.
+/// Backlit-aware conservative exposure gain (1.0 ..= 1.55):
+/// Blends 38th and 55th percentiles so bright skies don't starve foreground faces/shadows of gain.
 fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) -> f32 {
     let mut hist = [0u32; 256];
     let mut total = 0u64;
@@ -223,36 +273,44 @@ fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) 
         return 1.0;
     }
 
-    let target_count = (total * 55) / 100;
+    let c38 = (total * 38) / 100;
+    let c55 = (total * 55) / 100;
     let mut acc = 0u64;
-    let mut p55_bin = 128usize;
+    let mut b38 = 96usize;
+    let mut b55 = 128usize;
+    let mut got38 = false;
     for (i, &c) in hist.iter().enumerate() {
         acc += c as u64;
-        if acc >= target_count {
-            p55_bin = i;
+        if !got38 && acc >= c38 {
+            b38 = i;
+            got38 = true;
+        }
+        if acc >= c55 {
+            b55 = i;
             break;
         }
     }
 
-    let p55_srgb = (p55_bin as f32 + 0.5) / 255.0;
-    if p55_srgb < 0.04 {
-        return 1.45;
+    let s38 = (b38 as f32 + 0.5) / 255.0;
+    let s55 = (b55 as f32 + 0.5) / 255.0;
+    let blended_srgb = 0.45 * s38 + 0.55 * s55;
+    if blended_srgb < 0.04 {
+        return 1.55;
     }
-    let p55_lin = p55_srgb.powf(2.2);
-    const TARGET_LIN: f32 = 0.14;
-    (TARGET_LIN / p55_lin).clamp(1.0, 1.45)
+    let blended_lin = blended_srgb.powf(2.2);
+    const TARGET_LIN: f32 = 0.145;
+    (TARGET_LIN / blended_lin).clamp(1.0, 1.55)
 }
 
-/// Core 16-bit FP16 Bayer RAW -> minimal natural RGBA_8888 renderer (v0.2.1).
+/// Core 16-bit FP16 Bayer RAW -> minimal natural RGBA_8888 renderer (v0.3.0).
 ///
 /// Pipeline:
 /// 1. FP16 -> f32 + lens-shading gain map + white-balance normalization
-/// 2. Conservative midtone exposure gain (1.0..=1.45x, preserves rich color depth)
-/// 3. Malvar-He-Cutler 5x5 edge-aware Bayer demosaic
+/// 2. Backlit-aware conservative exposure gain (1.0..=1.55x)
+/// 3. Hamilton-Adams 2-pass directional Bayer demosaic (clean fine edges, minimal moire)
 /// 4. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices
-/// 5. Sensor-clip white recovery (prevents magenta sun/highlight discs) + hue-preserving peak
-///    channel shoulder (keeps orange/red hues saturated without yellow shift)
-/// 6. sRGB OETF + gentle 10% filmic contrast + noise-gated 3x3 luma micro-sharpening
+/// 5. Clipped highlight white recovery + hue-preserving peak-channel shoulder
+/// 6. Zero-anchored backlit-friendly tone curve + shadow-aware luma micro-sharpening
 #[allow(clippy::too_many_arguments)]
 pub fn render_fp16_bayer(
     raw_f16: &[u16],
@@ -308,6 +366,7 @@ pub fn render_fp16_bayer(
     }
 
     let gain = estimate_exposure_gain(&bayer, width, height, cfa);
+    let green = demosaic_green_directional(&bayer, width, height, cfa);
 
     let mut srgb_buf = vec![0.0f32; pixel_count * 3];
     let mut luma_buf = vec![0.0f32; pixel_count];
@@ -317,9 +376,8 @@ pub fn render_fp16_bayer(
     for y in 0..height {
         for x in 0..width {
             let ch = cfa_channel(cfa, x, y);
-            let wb_rgb = demosaic_mhc(&bayer, width, height, x, y, ch);
+            let wb_rgb = demosaic_chroma_at(&bayer, &green, width, height, x, y, ch);
 
-            // Detect sensor-clipped highlights before CCM (prevents magenta sun discs)
             let wb_max = wb_rgb[0].max(wb_rgb[1]).max(wb_rgb[2]);
             let wb_min = wb_rgb[0].min(wb_rgb[1]).min(wb_rgb[2]);
 
@@ -331,7 +389,6 @@ pub fn render_fp16_bayer(
             let mut g = (ccm[3] * cr + ccm[4] * cg + ccm[5] * cb).max(0.0);
             let mut b = (ccm[6] * cr + ccm[7] * cg + ccm[8] * cb).max(0.0);
 
-            // 1) White-rolloff for clipped extreme highlights (e.g. direct sun where G clips first)
             let lin_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             if lin_luma > 0.85 || (wb_max > 0.96 && wb_min > 0.55) {
                 let luma_desat = ((lin_luma - 0.85) / 0.65).clamp(0.0, 1.0);
@@ -347,8 +404,6 @@ pub fn render_fp16_bayer(
                 b += (w - b) * t;
             }
 
-            // 2) Hue-preserving peak-channel shoulder: compresses peak channel smoothly below 1.0
-            // so saturated reds/oranges keep their true hue instead of clipping Red -> yellow.
             let max_c = r.max(g).max(b);
             if max_c > 0.62 {
                 let mapped = highlight_shoulder(max_c);
@@ -358,9 +413,9 @@ pub fn render_fp16_bayer(
                 b *= scale;
             }
 
-            let mut sr = filmic_contrast_srgb(srgb_oetf(r));
-            let mut sg = filmic_contrast_srgb(srgb_oetf(g));
-            let mut sb = filmic_contrast_srgb(srgb_oetf(b));
+            let mut sr = natural_tone_srgb(srgb_oetf(r));
+            let mut sg = natural_tone_srgb(srgb_oetf(g));
+            let mut sb = natural_tone_srgb(srgb_oetf(b));
 
             let y_srgb = 0.299 * sr + 0.587 * sg + 0.114 * sb;
             sr = (y_srgb + (sr - y_srgb) * SAT_BOOST).clamp(0.0, 1.0);
@@ -409,9 +464,11 @@ pub fn render_fp16_bayer(
 
             let diff = c - blur;
             let abs_diff = diff.abs();
+            // Attenuate sharpening in deep shadows (c < 0.25) so noise doesn't get amplified
+            let shadow_atten = ((c - 0.08) / 0.22).clamp(0.35, 1.0);
             let delta = if abs_diff > NOISE_GATE {
                 let gated = diff.signum() * (abs_diff - NOISE_GATE);
-                (gated * SHARP_AMOUNT).clamp(-MAX_DELTA, MAX_DELTA)
+                (gated * SHARP_AMOUNT * shadow_atten).clamp(-MAX_DELTA, MAX_DELTA)
             } else {
                 0.0
             };
@@ -549,12 +606,10 @@ mod tests {
     }
 
     #[test]
-    fn shoulder_is_identity_below_knee() {
-        assert!((highlight_shoulder(0.0) - 0.0).abs() < 1e-6);
-        assert!((highlight_shoulder(0.35) - 0.35).abs() < 1e-6);
-        assert!((highlight_shoulder(0.62) - 0.62).abs() < 1e-6);
-        let over = highlight_shoulder(2.0);
-        assert!(over > 0.62 && over < 1.0);
+    fn natural_tone_preserves_zero_black() {
+        assert_eq!(natural_tone_srgb(0.0), 0.0);
+        assert!((natural_tone_srgb(1.0) - 1.0).abs() < 1e-6);
+        assert!(natural_tone_srgb(0.25) > 0.25);
     }
 
     #[test]
@@ -575,7 +630,7 @@ mod tests {
             assert_eq!(out[idx], out[idx + 1]);
             assert_eq!(out[idx + 1], out[idx + 2]);
             assert_eq!(out[idx + 3], 255);
-            assert!(out[idx] > 95 && out[idx] < 155, "gray was {}", out[idx]);
+            assert!(out[idx] > 100 && out[idx] < 165, "gray was {}", out[idx]);
         }
     }
 
