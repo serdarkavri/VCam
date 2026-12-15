@@ -42,12 +42,13 @@ public final class NpuDenoiser {
     // blocks) is at least RUN_ABOVE; skips tiles whose own (25% quantile) is under SKIP_BELOW
     private static final float PHOTO_QUANTILE = 0.2f;
     private static final float TILE_QUANTILE = 0.25f;
-    private static final float RUN_ABOVE = 0.8f;
-    private static final float SKIP_BELOW = 0.7f;
-    // More of the network's output the noisier the photo: strength = BASE + SLOPE x noise
-    private static final float STRENGTH_BASE = 0.35f;
-    private static final float STRENGTH_SLOPE = 0.2f;
-    private static final float STRENGTH_MAX = 0.85f;
+    private static final float RUN_ABOVE = 1.1f;
+    private static final float SKIP_BELOW = 0.95f;
+    // Conservative blend + per-tile cap so NAFNet cleans noise without smudging skin, hair, or text
+    private static final float STRENGTH_BASE = 0.22f;
+    private static final float STRENGTH_SLOPE = 0.12f;
+    private static final float STRENGTH_MAX = 0.52f;
+    private static final float MAX_LUMA_DELTA = 0.035f;
 
     private static NpuDenoiser instance;
 
@@ -352,12 +353,18 @@ public final class NpuDenoiser {
         int nx = xs.length;
         int ny = ys.length;
         boolean[][] active = new boolean[ny][nx];
+        float[][] tileStrengths = new float[ny][nx];
         int activeCount = 0;
         for (int iy = 0; iy < ny; iy++) {
             for (int ix = 0; ix < nx; ix++) {
-                boolean runTile = grid == null
-                        || grid.noise(xs[ix], ys[iy], TILE, TILE, TILE_QUANTILE) >= skipBelow;
+                float tileNoise = grid != null
+                        ? grid.noise(xs[ix], ys[iy], TILE, TILE, TILE_QUANTILE)
+                        : skipBelow;
+                boolean runTile = grid == null || tileNoise >= skipBelow;
                 active[iy][ix] = runTile;
+                tileStrengths[iy][ix] = grid != null
+                        ? Math.min(strength, STRENGTH_BASE + STRENGTH_SLOPE * tileNoise)
+                        : strength;
                 if (runTile) activeCount++;
             }
         }
@@ -416,6 +423,7 @@ public final class NpuDenoiser {
                 int top = y0 > 0 ? OVERLAP : 0;
                 int right = (ix + 1 < nx && !active[iy][ix + 1]) ? OVERLAP : 0;
                 int bottom = (iy + 1 < ny && !active[iy + 1][ix]) ? OVERLAP : 0;
+                float tileStrength = tileStrengths[iy][ix];
                 for (int y = 0; y < TILE; y++) {
                     int at = ((y0 + y) * w + x0) * ch;
                     original.position(at);
@@ -435,13 +443,29 @@ public final class NpuDenoiser {
                         }
                         float fade = wx * wy;
                         int p = y * TILE + x;
-                        for (int c = 0; c < 3; c++) {
-                            float src = (source[ch * x + c] & 0xFF) * (1f / 255);
-                            float clean = src + strength * (out[c * plane + p] - src);
-                            float before = (row[ch * x + c] & 0xFF) * (1f / 255);
-                            float v = before + fade * (clean - before);
-                            row[ch * x + c] = (byte) Math.max(0, Math.min(255, Math.round(v * 255)));
+                        float sr = (source[ch * x] & 0xFF) * (1f / 255);
+                        float sg = (source[ch * x + 1] & 0xFF) * (1f / 255);
+                        float sb = (source[ch * x + 2] & 0xFF) * (1f / 255);
+                        float cr = sr + tileStrength * (out[p] - sr);
+                        float cg = sg + tileStrength * (out[plane + p] - sg);
+                        float cb = sb + tileStrength * (out[2 * plane + p] - sb);
+                        // Protect sharp luma edges (text, hair, pores) while keeping full chroma denoise
+                        float sy = 0.299f * sr + 0.587f * sg + 0.114f * sb;
+                        float cy = 0.299f * cr + 0.587f * cg + 0.114f * cb;
+                        float dl = cy - sy;
+                        if (Math.abs(dl) > MAX_LUMA_DELTA) {
+                            float clampedDl = Math.copySign(MAX_LUMA_DELTA, dl);
+                            float corr = clampedDl - dl;
+                            cr += corr;
+                            cg += corr;
+                            cb += corr;
                         }
+                        float br = (row[ch * x] & 0xFF) * (1f / 255);
+                        float bg = (row[ch * x + 1] & 0xFF) * (1f / 255);
+                        float bb = (row[ch * x + 2] & 0xFF) * (1f / 255);
+                        row[ch * x] = (byte) Math.max(0, Math.min(255, Math.round((br + fade * (cr - br)) * 255)));
+                        row[ch * x + 1] = (byte) Math.max(0, Math.min(255, Math.round((bg + fade * (cg - bg)) * 255)));
+                        row[ch * x + 2] = (byte) Math.max(0, Math.min(255, Math.round((bb + fade * (cb - bb)) * 255)));
                     }
                     px.position(at);
                     px.put(row);

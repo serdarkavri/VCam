@@ -2,6 +2,13 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.4
+
+NPU Denoiser detay koruma güncellemesi: bulanıklaştırma ve çamurlaşma giderildi.
+
+- **Dengeli güç & karo bazlı uyarlama (`NpuDenoiser.java`):** Maksimum güç `0.85 → 0.52`, taban `0.35 → 0.22` ve temiz karo atlama eşiği `0.7 → 0.95` yapıldı; her karo kendi gürültü seviyesine göre güç alır.
+- **Kenar/detay korumalı parlaklık sınırı (`MAX_LUMA_DELTA = 0.035`):** NAFNet'in renk gürültüsü temizliği tam korunurken parlaklık (luma) değişimi sınırlandırıldı; yazı, logo, saç ve gözenek dokusu artık bulanıklaşmaz.
+
 ## v1.36.3
 
 Rust RAW render motoru v0.3.8: karanlık köşelerdeki morarma (magenta cast) ve düşük ışık renk gürültüsü giderildi.
