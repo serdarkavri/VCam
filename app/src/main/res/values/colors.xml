@@ -18,4 +18,7 @@
 
     <!-- Record disc and recording dot -->
     <color name="vcam_record">#ff3b30</color>
+
+    <!-- Rows of the quick settings panel while it is glass: darker, so the text stays readable -->
+    <color name="glass_row">#3D000000</color>
 </resources>

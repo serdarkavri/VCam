@@ -101,6 +101,7 @@ import app.grapheneos.camera.ui.SettingsDialog
 import app.grapheneos.camera.ui.seekbar.ExposureBar
 import app.grapheneos.camera.ui.seekbar.ZoomBar
 import app.grapheneos.camera.ui.showIgnoringShortEdgeMode
+import app.grapheneos.camera.ui.ViewfinderGlass
 import app.grapheneos.camera.util.CameraControl
 import app.grapheneos.camera.util.ImageResizer
 import app.grapheneos.camera.util.executeIfAlive
@@ -166,6 +167,8 @@ open class MainActivity : AppCompatActivity(),
     private var framePrefetchedAt = 0L
 
     private var frameCopyThread: HandlerThread? = null
+
+    private var glass: ViewfinderGlass? = null
 
     private var loggedMissingSurfaceView = false
 
@@ -573,6 +576,22 @@ open class MainActivity : AppCompatActivity(),
         restartRecordingIfPermissionsWasUnavailable()
     }
 
+    /** The view the camera draws into, or null where the preview is not backed by a surface. */
+    fun viewfinderSurface(): SurfaceView? =
+        sessionView.takeIf { it.isVisible } ?: previewView.getChildAt(0) as? SurfaceView
+
+    // The switch is on the settings page, so coming back from it is when it can have changed
+    private fun updateGlass() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (camConfig.liquidGlass) {
+            val current = glass ?: ViewfinderGlass(this).also { glass = it }
+            current.start()
+        } else {
+            glass?.remove()
+            glass = null
+        }
+    }
+
     // Starts a copy of the preview for [updateLastFrame] to pick up. previewView.bitmap blocks the
     // caller on a GPU readback for about a tenth of a second, and startCamera() reads it at the
     // point where it can least afford to block; the same pixels copied asynchronously cost the main
@@ -581,8 +600,7 @@ open class MainActivity : AppCompatActivity(),
         if (frameCopyPending || hasFreshPrefetch()) return
         if (previewView.width == 0 || previewView.height == 0) return
 
-        val surfaceView = sessionView.takeIf { it.isVisible }
-            ?: previewView.getChildAt(0) as? SurfaceView ?: run {
+        val surfaceView = viewfinderSurface() ?: run {
             // PreviewView falls back to a TextureView on hardware that cannot take a SurfaceView,
             // and then there is no surface here to copy the preview out of.
             if (!loggedMissingSurfaceView) {
@@ -871,6 +889,7 @@ open class MainActivity : AppCompatActivity(),
     override fun onResume() {
         super.onResume()
         resumeOrientationSensor()
+        updateGlass()
         // Check camera permission again if the user switches back to the app (maybe
         // after enabling/disabling the camera permission in Settings)
         // Will also be called by Android Lifecycle when the app starts up
@@ -909,6 +928,8 @@ open class MainActivity : AppCompatActivity(),
 
     override fun onPause() {
         super.onPause()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) glass?.stop()
 
         // Leaving a mode switch waiting on an animation that will never finish would strand the
         // strip on a mode the camera never entered.

@@ -105,6 +105,7 @@ Device log tags: `BurstSession`, `NightBurst`, `NightCapturer`, `PhotonEngine`, 
 - `QRToggle.kt`: QR format toggle.
 - `SettingsDialog.kt`: in-camera settings panel.
 - `SettingsFrameLayout.kt`: panel touch interception.
+- `ViewfinderGlass.kt`: "Liquid Glass" look (AGSL panes over a small `PixelCopy` of the viewfinder), started and stopped by `MainActivity.updateGlass`.
 - `SettingsGroup.kt`: segmented list (rows are `ListItemLayout` > `ListItemCardView`), used by the panel and the full settings page.
 - `ZoomableImageView.kt`: gallery pinch zoom.
 - `fragment/GallerySlide.kt`: gallery view holder.

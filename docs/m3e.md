@@ -63,3 +63,10 @@ Every control keeps its `contentDescription` / state text (`setFlipCameraIcon`, 
 - **Panel switches:** the switch is the whole row and its text is the label, so TalkBack reads one control per row.
 - **App bar:** `collapsingToolbarLayoutMediumStyle`, the toolbar keeps its id `app_bar`.
 - `SettingsDialog.resize()` caps the panel at 5/4 of its width or the preview height, whichever is smaller.
+
+## 15.7 Liquid Glass (v1.36.0)
+
+- Opt-in look on top of M3E, not a theme. `ViewfinderGlass` swaps drawables and colors when it is created and gives them back in `remove()`; layouts stay M3E.
+- The viewfinder is a `SurfaceView` layer below the window: `RenderEffect` and window blur cannot refract it, so each pane samples a 1/6 size `PixelCopy`. Log tag `ViewfinderGlass` prints the first copy's time.
+- `Pane` maps the copy into its host with `View.transformMatrixToGlobal`, so rotated buttons and the panel's own window need no special case.
+- Panel tint alpha 166 plus darker rows keeps white text above 4.5:1 over a white scene. Lower it only after checking that again.

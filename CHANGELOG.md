@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.0
+
+"Liquid Glass" ek ayarı (ROADMAP 15.7): More settings > General. Varsayılan kapalı, Android 13 ve üstünde görünür. Cihaz testi bekliyor.
+
+- **Cam yüzeyler:** sol üst ok düğmesi, kamera çevirme düğmesi ve hızlı ayar kutusu. Cam, arkasındaki canlı vizörü kenarlarda büker ve renkleri hafifçe ayırır, ortada bulanıklaştırır. Kenarda ışık çizgisi var, basınca parlar (`ui/ViewfinderGlass.kt`).
+- **Nasıl:** vizör ayrı bir yüzeyde çizildiği için saniyede en çok 30 kez 1/6 boyutta kopyalanır (video kaydında 10 kez), AGSL gölgelendirici bu kopyayı kırar. Uygulama arka plandayken ya da cam görünmüyorken kopya alınmaz.
+- **Okunabilirlik:** kutu camı koyu tonlu, satırları daha koyu.
+
 ## v1.35.0
 
 Material 3 Expressive arayüz, adım 3 ve 4 (ROADMAP 15.3, 15.4): sol üstten açılan ayar kutusu ve ayarlar sayfası baştan tasarlandı. Cihazda görsel doğrulama bekliyor.

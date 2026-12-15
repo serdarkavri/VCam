@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -220,6 +221,18 @@ open class MoreSettings : AppCompatActivity(), TextView.OnEditorActionListener {
         val csSetting = binding.cameraSoundsSetting
         csSetting.setOnClickListener {
             csSwitch.performClick()
+        }
+
+        val glassSwitch = binding.liquidGlassSwitch
+        glassSwitch.isChecked = camConfig.liquidGlass
+        glassSwitch.setOnClickListener {
+            camConfig.liquidGlass = glassSwitch.isChecked
+        }
+        // Runtime shaders came with Android 13
+        binding.liquidGlassSetting.visibility =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) View.VISIBLE else View.GONE
+        binding.liquidGlassSetting.setOnClickListener {
+            glassSwitch.performClick()
         }
 
         val sIAPSetting = binding.saveImageAsPreviewSetting

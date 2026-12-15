@@ -80,7 +80,7 @@ Hedef: tüm uygulama Pixel Kamera'nın son (10.1) Material 3 Expressive arayüz�
 - [~] 15.3 Hızlı ayar paneli: şekil dönüşümlü düğmeler (kare → daire), 28dp konteyner, parçalı liste, "More settings" sağ üstte (v1.35.0, cihaz testi bekliyor)
 - [~] 15.4 Ayarlar sayfası: küçülen orta başlık, gruplu satırlar, ikonlu anahtarlar, "Diagnostics" bölümü (v1.35.0, cihaz testi bekliyor)
 - [ ] 15.5 Galeri, video oynatıcı, QR sonuç penceresi, diyaloglar
-- [ ] 15.7 "Liquid Glass" ek ayarı (kullanıcı isteği 2026-12-15): panel, ok düğmesi ve mod şeridi canlı vizörü kıran cam yüzey olur, varsayılan kapalı
+- [~] 15.7 "Liquid Glass" ek ayarı (kullanıcı isteği 2026-12-15): ayar kutusu, ok düğmesi ve kamera çevirme düğmesi canlı vizörü kıran cam yüzey olur, varsayılan kapalı (v1.36.0, cihaz testi bekliyor). Mod şeridi siyah zeminde durduğu için cam yapılmadı
 - [ ] 15.6 Yakınlaştırma çipleri, vizör çubukları, QR düğmeleri, yay animasyonları, erişilebilirlik ve büyük ekran gözden geçirme
 
 ## Faz 11: VcamPlus (Photon tabanlı, kullanıcı isteği 2026-12-10)

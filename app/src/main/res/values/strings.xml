@@ -142,6 +142,9 @@
     <string name="camera_sounds">Camera sounds</string>
     <string name="camera_sounds_desc">Shutter sound and other audio cues</string>
 
+    <string name="liquid_glass">Liquid Glass</string>
+    <string name="liquid_glass_desc">Buttons and the quick settings panel turn into glass over the live viewfinder. Uses more battery.</string>
+
     <string name="storage">Storage</string>
     <string name="storage_location">Storage location</string>
     <string name="revert_back_to_dcim">Revert back to DCIM</string>

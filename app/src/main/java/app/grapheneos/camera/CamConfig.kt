@@ -175,6 +175,8 @@ class CamConfig(private val mActivity: MainActivity) {
 
             const val CAMERA_SOUNDS = "camera_sounds"
 
+            const val LIQUID_GLASS = "liquid_glass"
+
             const val ENABLE_ZSL = "enable_zsl"
 
             const val SELECT_HIGHEST_RESOLUTION = "select_highest_resolution"
@@ -243,6 +245,8 @@ class CamConfig(private val mActivity: MainActivity) {
             const val GYROSCOPE_SUGGESTIONS = false
 
             const val CAMERA_SOUNDS = true
+
+            const val LIQUID_GLASS = false
 
             const val ENABLE_ZSL = false
 
@@ -644,6 +648,20 @@ class CamConfig(private val mActivity: MainActivity) {
         set(value) {
             val editor = commonPref.edit()
             editor.putBoolean(SettingValues.Key.CAMERA_SOUNDS, value)
+            editor.apply()
+        }
+
+    /** The "Liquid Glass" look, see [app.grapheneos.camera.ui.ViewfinderGlass]. */
+    var liquidGlass: Boolean
+        get() {
+            return commonPref.getBoolean(
+                SettingValues.Key.LIQUID_GLASS,
+                SettingValues.Default.LIQUID_GLASS
+            )
+        }
+        set(value) {
+            val editor = commonPref.edit()
+            editor.putBoolean(SettingValues.Key.LIQUID_GLASS, value)
             editor.apply()
         }
 

@@ -189,6 +189,68 @@
 
                     </com.google.android.material.listitem.ListItemLayout>
 
+                    <com.google.android.material.listitem.ListItemLayout
+                        android:id="@+id/liquid_glass_setting"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <com.google.android.material.listitem.ListItemCardView
+                            style="@style/Widget.Vcam.SettingsRow"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:minHeight="48dp"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:id="@+id/liquid_glass_icon"
+                                    style="@style/Widget.Material3.ImageView.ListItem.LeadingIcon"
+                                    android:layout_width="24dp"
+                                    android:layout_height="24dp"
+                                    android:src="@drawable/water_drop"/>
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginHorizontal="16dp"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <TextView
+                                        android:id="@+id/liquid_glass_title"
+                                        style="@style/Widget.Material3.TextView.ListItem.LabelText"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:text="@string/liquid_glass"/>
+
+                                    <TextView
+                                        android:id="@+id/liquid_glass_description"
+                                        style="@style/Widget.Material3.TextView.ListItem.SupportingText"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:text="@string/liquid_glass_desc"/>
+
+                                </LinearLayout>
+
+                                <com.google.android.material.materialswitch.MaterialSwitch
+                                    android:id="@+id/liquid_glass_switch"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:contentDescription="@string/liquid_glass"/>
+
+                            </LinearLayout>
+
+                        </com.google.android.material.listitem.ListItemCardView>
+
+                    </com.google.android.material.listitem.ListItemLayout>
+
                 </app.grapheneos.camera.ui.SettingsGroup>
 
             </LinearLayout>

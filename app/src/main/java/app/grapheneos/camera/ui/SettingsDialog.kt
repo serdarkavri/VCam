@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -26,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.StringRes
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
@@ -34,6 +36,7 @@ import androidx.camera.video.Quality
 import androidx.camera.video.Recorder
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.children
 import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
@@ -42,6 +45,8 @@ import app.grapheneos.camera.ui.activities.MainActivity
 import app.grapheneos.camera.ui.activities.MoreSettings
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.listitem.ListItemCardView
+import com.google.android.material.listitem.ListItemLayout
 import com.google.android.material.materialswitch.MaterialSwitch
 import java.util.Collections
 
@@ -51,6 +56,10 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
     private val binding: SettingsBinding by lazy { SettingsBinding.inflate(layoutInflater) }
     private var dialog: View
+
+    /** The box itself, inside the window that covers the whole screen. */
+    val panel get() = dialog
+
     var locToggle: MaterialButton
     private var flashToggle: MaterialButton
     private var aRToggle: MaterialButton
@@ -991,6 +1000,28 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             it.attributes = dialogLayout
         }
 
+    }
+
+    /** Puts the panel on [glass] with see-through rows, or back on its own surface for null. */
+    fun setGlass(glass: Drawable?) {
+        dialog.background = glass ?: AppCompatResources.getDrawable(context, R.drawable.panel_bg)
+
+        val rowColor = if (glass != null) {
+            context.getColor(R.color.glass_row)
+        } else {
+            MaterialColors.getColor(dialog, com.google.android.material.R.attr.colorSurfaceBright)
+        }
+        for (row in binding.settingsScrollviewContent.children) {
+            ((row as? ListItemLayout)?.getChildAt(0) as? ListItemCardView)
+                ?.setCardBackgroundColor(rowColor)
+        }
+
+        val toggleColor = AppCompatResources.getColorStateList(
+            context, if (glass != null) R.color.panel_toggle_glass else R.color.panel_toggle_container
+        )
+        for (toggle in listOf(locToggle, aRToggle, torchToggle, flashToggle, gridToggle)) {
+            toggle.backgroundTintList = toggleColor
+        }
     }
 
     private fun slideDialogDown() {
