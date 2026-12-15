@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.33.8
+
+Rust RAW render motoru v0.3.4: Viewfinder tarzı canlı, soluk olmayan sıcak renk ve cilt tonu.
+
+- **Renk canlılığı (`SAT_BOOST`):** `1.03 → 1.09` ile solukluk giderildi (nötr griler bozulmadan).
+- **Cilt sıcaklığı (`skin_harmony_srgb`):** `+2.5°` sıcak şeftali-altın kayması ve `+8%` sağlıklı cilt doygunluğu (turuncu yeleğe dokunmadan).
+- **Ton eğrisi karışımı (`apply_tone_luma_preserving`):** `%20 luma / %80 kanal` ile daha dolgun orta ton renk yoğunluğu ve derin siyahlar.
+
 ## v1.33.7
 
 Rust RAW render motoru v0.3.3: derin siyah/kontrastı koruyarak canlı ve doğal yüz tonlarını (`243814` / `243727` tarzı) geri getirir.
