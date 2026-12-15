@@ -27,4 +27,66 @@
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
 
+    <!-- Switches show a check or a cross in the thumb, set app-wide through materialSwitchStyle. -->
+    <style name="Widget.Vcam.Switch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
+        <item name="thumbIcon">@drawable/switch_thumb_icon</item>
+    </style>
+
+    <!-- Segmented list, see ui/SettingsGroup.kt. -->
+    <style name="Widget.Vcam.SettingsGroup" parent="">
+        <item name="android:divider">@drawable/segment_gap</item>
+        <item name="android:showDividers">middle</item>
+    </style>
+
+    <style name="Widget.Vcam.SettingsRow" parent="Widget.Material3.ListItemCardView.Segmented">
+        <item name="cardBackgroundColor">?attr/colorSurfaceBright</item>
+        <item name="contentPaddingTop">12dp</item>
+        <item name="contentPaddingBottom">12dp</item>
+        <item name="swipeEnabled">false</item>
+    </style>
+
+    <!-- Quick settings: the 48dp control sets the height, 56dp per row. -->
+    <style name="Widget.Vcam.SettingsRow.Panel">
+        <item name="contentPaddingTop">4dp</item>
+        <item name="contentPaddingBottom">4dp</item>
+    </style>
+
+    <!-- A switch that is the whole row: its own text is the label. -->
+    <style name="Widget.Vcam.Switch.Row">
+        <item name="android:textAppearance">?attr/textAppearanceBodyLarge</item>
+        <item name="switchPadding">16dp</item>
+    </style>
+
+    <style name="Widget.Vcam.Spinner" parent="Widget.AppCompat.Spinner">
+        <item name="android:background">@drawable/spinner_pill</item>
+        <item name="android:popupBackground">@drawable/menu_bg</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="Widget.Vcam.SectionHeader" parent="">
+        <item name="android:textAppearance">?attr/textAppearanceTitleSmall</item>
+        <item name="android:textColor">?attr/colorPrimary</item>
+        <item name="android:layout_marginStart">16dp</item>
+        <item name="android:layout_marginTop">24dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:accessibilityHeading">true</item>
+    </style>
+
+    <!-- Quick settings toggle: a rounded square that turns into a circle while it is on. -->
+    <style name="Widget.Vcam.PanelToggle" parent="Widget.Material3Expressive.Button.IconButton.Filled">
+        <item name="materialSizeOverlay">@style/SizeOverlay.Material3Expressive.Button.IconButton.Medium.Square</item>
+        <item name="android:checkable">true</item>
+        <item name="backgroundTint">@color/panel_toggle_container</item>
+        <item name="iconTint">@color/panel_toggle_content</item>
+        <item name="android:textColor">@color/panel_toggle_content</item>
+    </style>
+
+    <style name="Widget.Vcam.PanelToggle.Label" parent="">
+        <item name="android:textAppearance">?attr/textAppearanceLabelMedium</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
 </resources>

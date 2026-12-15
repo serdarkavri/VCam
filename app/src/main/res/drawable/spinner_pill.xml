@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A 40dp tonal pill in a 48dp touch target, with the drop-down arrow at its end -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android"
+    android:paddingMode="stack">
+    <item
+        android:bottom="4dp"
+        android:top="4dp">
+        <shape android:shape="rectangle">
+            <solid android:color="?attr/colorSecondaryContainer"/>
+            <corners android:radius="20dp"/>
+            <padding
+                android:bottom="4dp"
+                android:left="8dp"
+                android:right="32dp"
+                android:top="4dp"/>
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/dropdown"
+        android:end="10dp"
+        android:gravity="end|center_vertical"
+        android:width="20dp"
+        android:height="20dp"/>
+</layer-list>

@@ -55,12 +55,11 @@ Every control keeps its `contentDescription` / state text (`setFlipCameraIcon`, 
 2. `git diff` for removed/retyped view ids, grep the Kotlin for each.
 3. CI (`gh run watch`), then the release APK on the S25 Ultra and `screencap` of each screen (`su -c`). Anything not seen on screen is reported as not verified.
 
-## 15.3 notes (quick settings panel, verified in the Material 1.14.0 AAR)
+## 15.3 and 15.4 (v1.35.0)
 
-Code that touches the five panel toggles (`SettingsDialog.kt` lines 64-68, 210-270, 1185-1262; `CamConfig.kt` lines 1402, 1415, 3173, 3235 use `locToggle.isChecked`/`torchToggle.isChecked`):
-
-- `locToggle`, `aRToggle`, `torchToggle` are `ToggleButton`, `flashToggle`, `gridToggle` are `ImageView` (`setImageResource` with 4-state `grid_*_circle` / 3-state `flash_*_circle` drawables). Target: all five `MaterialButton` (`isChecked` stays, so `CamConfig` keeps compiling); flash and grid are multi-state, so they use `setIconResource` + a checked look only when not "off".
-- `Widget.Material3Expressive.Button.IconButton.Tonal` + `SizeOverlay.Material3Expressive.Button.IconButton.Medium.Square`: 24dp icon, 16dp padding (56dp), idle shape `?attr/shapeAppearanceCornerLarge` (square), checked shape = full (circle), pressed `shapeAppearanceCornerMedium`. Shape morph is built in (`containerShapeChecked`), no custom animator needed.
-- Panel background tint is code, not XML: `SettingsDialog.kt` ~673-683 (`settings_bg` tinted black alpha 150). Replace with a `colorSurfaceContainer` fill, 28dp corners; keep `resize()` maths (it reads `moreSettingsButton.height`).
-- Rows: `MaterialSwitch` + `settings_dialog_switch_height` / `settings_dialog_switch_scale` (scaleX/Y hack). Expressive switch: `app:thumbIcon` check/close, drop the scale hack if the 52dp track fits.
-- Pixel 10.1: "More settings" moved to an ellipsis at the top right of the sheet (sheet gets shorter). `more_settings` is a `TextView` below the panel today (id kept; its click handler is on `moreSettingsButton: View`).
+- **Segmented list:** `ui/SettingsGroup.kt` > `ListItemLayout` > `ListItemCardView` (`Widget.Vcam.SettingsRow`, `.Panel` for 56dp rows). `SettingsGroup` calls `updateAppearance(index, count)` for the visible rows on every measure, so hiding a row moves the outer corners. The card duplicates its parent's state: a row's click listener goes on the `ListItemLayout`, never on the card.
+- **Panel toggles:** `Widget.Vcam.PanelToggle`, the `IconButton.Medium.Square` size overlay. The square → circle morph is built in (`containerShapeChecked`). Flash and grid have more than two states: `toggleCheckedStateOnClick="false"`, and `SettingsDialog` sets icon and `isChecked` (on = not "off").
+- **Surfaces:** panel and page `colorSurfaceContainer`, rows `colorSurfaceBright`. Accent color only marks a state that is on.
+- **Panel switches:** the switch is the whole row and its text is the label, so TalkBack reads one control per row.
+- **App bar:** `collapsingToolbarLayoutMediumStyle`, the toolbar keeps its id `app_bar`.
+- `SettingsDialog.resize()` caps the panel at 5/4 of its width or the preview height, whichever is smaller.

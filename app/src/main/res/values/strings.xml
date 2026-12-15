@@ -50,8 +50,8 @@
     <string name="scan_all_formats">Scan all barcode formats</string>
     <string name="stop_scanning_all_formats">Stop scanning all barcode formats</string>
     <string name="play_preview">Play Preview</string>
-    <string name="aspect_ratio">Aspect Ratio</string>
-    <string name="include_audio">Include Audio</string>
+    <string name="aspect_ratio">Aspect ratio</string>
+    <string name="include_audio">Include audio</string>
     <string name="enable_eis">Enable EIS</string>
     <string name="ultra_hdr">Ultra HDR</string>
     <string name="raw_dng">RAW (DNG)</string>
@@ -83,7 +83,7 @@
     <string name="fps_60_vendor_failed">The Samsung 60 fps mode failed on this camera. Using the standard frame rate.</string>
     <string name="fps_60_unavailable">60 fps isn\'t available with the current settings. Recording at the default frame rate.</string>
     <string name="hdr_video_unavailable">HDR video isn\'t available with the current settings. Recording in SDR.</string>
-    <string name="video_quality">Video Quality</string>
+    <string name="video_quality">Video quality</string>
     <string name="optimize_for">Optimize for</string>
     <string name="quality">Quality</string>
     <string name="latency">Latency</string>
@@ -92,8 +92,8 @@
     <string name="file_info">File Info</string>
     <string name="delete_file">Delete file</string>
     <string name="edit">Edit</string>
-    <string name="self_illumination">Self Illumination</string>
-    <string name="focus_timeout">Focus Timeout</string>
+    <string name="self_illumination">Self illumination</string>
+    <string name="focus_timeout">Focus timeout</string>
     <string name="timer">Timer</string>
     <string name="cancel_timer">Cancel Timer</string>
     <string name="video_capture_label">Record Video</string>
@@ -118,7 +118,15 @@
     <string name="aztec_code">Aztec Code</string>
     <string name="more_options">More Options</string>
     <string name="pdf_417">PDF 417</string>
-    <string name="more_settings">More Settings</string>
+    <string name="more_settings">More settings</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="panel_photo_settings">Photo settings</string>
+    <string name="panel_video_settings">Video settings</string>
+    <string name="panel_location">Location</string>
+    <string name="panel_ratio">Ratio</string>
+    <string name="panel_torch">Torch</string>
+    <string name="panel_flash">Flash</string>
+    <string name="panel_grid">Grid</string>
 
     <string name="general">General</string>
 
@@ -128,17 +136,17 @@
     <string name="save_video_as_previewed">Save video as previewed</string>
     <string name="save_as_video_preview_desc">Save output video as visible on preview (fixes inversion in front camera)</string>
 
-    <string name="gyroscope_suggestions">Gyroscope Suggestions</string>
+    <string name="gyroscope_suggestions">Gyroscope suggestions</string>
     <string name="gyroscope_setting_desc">Occasionally get visual suggestions for straight/well-angled images</string>
 
-    <string name="camera_sounds">Camera Sounds</string>
+    <string name="camera_sounds">Camera sounds</string>
     <string name="camera_sounds_desc">Shutter sound and other audio cues</string>
 
     <string name="storage">Storage</string>
-    <string name="storage_location">Storage Location</string>
+    <string name="storage_location">Storage location</string>
     <string name="revert_back_to_dcim">Revert back to DCIM</string>
 
-    <string name="image_quality">Image Quality</string>
+    <string name="image_quality">Image quality</string>
     <string name="image_quality_desc" formatted="false">Adjust the quality of an image captured by the app from 1% to 100%.</string>
     <string name="photo">Photo</string>
     <string name="video_setting_title">Video</string>
@@ -252,7 +260,7 @@
 
     <string name="main_storage">Main storage</string>
 
-    <string name="zsl_setting_title">Enable Zero Shutter Lag</string>
+    <string name="zsl_setting_title">Zero shutter lag</string>
     <string name="zsl_setting_desc">Uses Zero Shutter Lag (ZSL) for faster image capture. Ignores wait for focus setting. Certain devices may have a buggy implementation for this.</string>
     <string name="audio_permission_failed_in_recording">Unable to request for audio permission in between a recording</string>
 
@@ -265,16 +273,16 @@
     <string name="highest_res_setting">Use highest photo resolution</string>
     <string name="highest_res_setting_desc">Enable using the highest supported resolution for images instead of the default. This can lead to very large images on certain devices.</string>
 
-    <string name="wait_for_focus_lock">Wait for Focus Lock</string>
+    <string name="wait_for_focus_lock">Wait for focus lock</string>
     <string name="invalid_photo_quality_value">Invalid value set for photo quality</string>
     <string name="photon_self_test">Photon engine test</string>
     <string name="photon_self_test_running">Testing…</string>
     <string name="engines">Engines</string>
-    <string name="photon_engine">Photon Engine</string>
+    <string name="photon_engine">Photon engine</string>
     <string name="photon_engine_desc">Night and PhotoFoto merge RAW bursts on the GPU. Off hides both modes.</string>
     <string name="vcam_plus">VcamPlus</string>
     <string name="vcam_plus_desc">Night and PhotoFoto on Photon Engine with quicker bursts and colours of its own. Used instead of Photon Engine while on.</string>
-    <string name="vcam_plus_self_test">VcamPlus Test</string>
+    <string name="vcam_plus_self_test">VcamPlus test</string>
     <string name="samsung_lib_test">Samsung libraries test</string>
     <string name="engine_restart_title">Restart Vcam?</string>
     <string name="engine_restart_message">Vcam clears its cache and restarts to switch engines.</string>

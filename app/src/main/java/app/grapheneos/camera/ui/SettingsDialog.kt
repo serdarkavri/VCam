@@ -3,7 +3,6 @@ package app.grapheneos.camera.ui
 import android.Manifest
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.hardware.camera2.CaptureRequest
 import android.app.Dialog
 import android.content.Context
@@ -16,7 +15,6 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.Animation
@@ -24,12 +22,8 @@ import android.view.animation.AnimationUtils
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
-import android.widget.ToggleButton
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.StringRes
 import androidx.camera.core.AspectRatio
@@ -39,8 +33,6 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.video.Quality
 import androidx.camera.video.Recorder
 import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.CameraMode
@@ -48,24 +40,22 @@ import app.grapheneos.camera.R
 import app.grapheneos.camera.databinding.SettingsBinding
 import app.grapheneos.camera.ui.activities.MainActivity
 import app.grapheneos.camera.ui.activities.MoreSettings
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.radiobutton.MaterialRadioButton
 import java.util.Collections
-import kotlin.math.max
 
-@SuppressLint("ClickableViewAccessibility")
 class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     Dialog(themedContext) {
     val camConfig = mActivity.camConfig
 
     private val binding: SettingsBinding by lazy { SettingsBinding.inflate(layoutInflater) }
     private var dialog: View
-    var locToggle: ToggleButton
-    private var flashToggle: ImageView
-    private var aRToggle: ToggleButton
-    var torchToggle: ToggleButton
-    private var gridToggle: ImageView
+    var locToggle: MaterialButton
+    private var flashToggle: MaterialButton
+    private var aRToggle: MaterialButton
+    var torchToggle: MaterialButton
+    private var gridToggle: MaterialButton
     var videoQualitySpinner: Spinner
     private lateinit var vQAdapter: ArrayAdapter<String>
     private var focusTimeoutSpinner: Spinner
@@ -134,8 +124,15 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
     private var moreSettingsButton: View
 
-    private val tabSelectedColor =
-        MaterialColors.getColor(binding.root, androidx.appcompat.R.attr.colorPrimary)
+    // What the mode strip wears in activity_main.xml, to give back after self illumination
+    private val tabSelectedColor = MaterialColors.getColor(
+        binding.root, com.google.android.material.R.attr.colorSecondaryContainer
+    )
+    private val tabSelectedTextColor = MaterialColors.getColor(
+        binding.root, com.google.android.material.R.attr.colorOnSecondaryContainer
+    )
+    private val tabTextColor =
+        MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnSurface)
 
     private fun getString(@StringRes id: Int) = mActivity.getString(id)
 
@@ -304,11 +301,6 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         selfIlluminationToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.selfIlluminate = isChecked
         }
-        binding.selfIlluminationSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            selfIlluminationToggle.dispatchTouchEvent(event)
-            true
-        }
 
         focusTimeoutSpinner = binding.focusTimeoutSpinner
         focusTimeoutSpinner.onItemSelectedListener =
@@ -449,32 +441,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
             camConfig.includeAudio = includeAudioToggle.isChecked
         }
-        binding.includeAudioSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            includeAudioToggle.dispatchTouchEvent(event)
-            true
-        }
 
         enableEISToggle = binding.enableEisSwitch
         enableEISToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.enableEIS = isChecked
             camConfig.startCamera(true)
         }
-        binding.enableEisSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            enableEISToggle.dispatchTouchEvent(event)
-            true
-        }
 
         ultraHdrToggle = binding.ultraHdrSwitch
         ultraHdrToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.ultraHdr = isChecked
             camConfig.startCamera(true)
-        }
-        binding.ultraHdrSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            ultraHdrToggle.dispatchTouchEvent(event)
-            true
         }
 
         seamlessSwitchToggle = binding.seamlessSwitch
@@ -491,21 +468,11 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             }
             camConfig.startCamera(true)
         }
-        binding.seamlessSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            seamlessSwitchToggle.dispatchTouchEvent(event)
-            true
-        }
 
         rawDngToggle = binding.rawDngSwitch
         rawDngToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.rawDng = isChecked
             camConfig.startCamera(true)
-        }
-        binding.rawDngSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            rawDngToggle.dispatchTouchEvent(event)
-            true
         }
 
         slowMotionToggle = binding.slowMotionSwitch
@@ -513,121 +480,61 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             camConfig.slowMotion = isChecked
             camConfig.startCamera(true)
         }
-        binding.slowMotionSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            slowMotionToggle.dispatchTouchEvent(event)
-            true
-        }
 
         lowLightBoostToggle = binding.lowLightBoostSwitch
         lowLightBoostToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.lowLightBoost = isChecked
             camConfig.applyLowLightBoost()
         }
-        binding.lowLightBoostSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            lowLightBoostToggle.dispatchTouchEvent(event)
-            true
-        }
 
         naturalProcessingToggle = binding.naturalProcessingSwitch
         naturalProcessingToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.naturalProcessing = isChecked
-        }
-        binding.naturalProcessingSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            naturalProcessingToggle.dispatchTouchEvent(event)
-            true
         }
 
         photofotoHdrToggle = binding.photofotoHdrSwitch
         photofotoHdrToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.photofotoHdr = isChecked
         }
-        binding.photofotoHdrSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            photofotoHdrToggle.dispatchTouchEvent(event)
-            true
-        }
 
         photonLowLatencyToggle = binding.photonLowLatencySwitch
         photonLowLatencyToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.photonLowLatency = isChecked
-        }
-        binding.photonLowLatencySwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            photonLowLatencyToggle.dispatchTouchEvent(event)
-            true
         }
 
         persistentSessionToggle = binding.persistentSessionSwitch
         persistentSessionToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.updatePersistentSession(isChecked)
         }
-        binding.persistentSessionSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            persistentSessionToggle.dispatchTouchEvent(event)
-            true
-        }
 
         whiteBalanceLockToggle = binding.whiteBalanceLockSwitch
         whiteBalanceLockToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.whiteBalanceLock = isChecked
-        }
-        binding.whiteBalanceLockSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            whiteBalanceLockToggle.dispatchTouchEvent(event)
-            true
         }
 
         vcamWhiteBalanceToggle = binding.vcamWhiteBalanceSwitch
         vcamWhiteBalanceToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.vcamWhiteBalance = isChecked
         }
-        binding.vcamWhiteBalanceSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            vcamWhiteBalanceToggle.dispatchTouchEvent(event)
-            true
-        }
 
         npuToggle = binding.npuSwitch
         npuToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.npuDenoise = isChecked
-        }
-        binding.npuSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            npuToggle.dispatchTouchEvent(event)
-            true
         }
 
         samEngineToggle = binding.samEngineSwitch
         samEngineToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.samEngine = isChecked
         }
-        binding.samEngineSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            samEngineToggle.dispatchTouchEvent(event)
-            true
-        }
 
         photonLowHdrToggle = binding.photonLowHdrSwitch
         photonLowHdrToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.photonLowHdr = isChecked
         }
-        binding.photonLowHdrSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            photonLowHdrToggle.dispatchTouchEvent(event)
-            true
-        }
 
         rustRenderToggle = binding.rustRenderSwitch
         rustRenderToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.rustRender = isChecked
-        }
-        binding.rustRenderSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            rustRenderToggle.dispatchTouchEvent(event)
-            true
         }
 
         samsungTagsToggle = binding.samsungTagsSwitch
@@ -635,32 +542,17 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             camConfig.samsungTags = isChecked
             camConfig.startCamera(true)
         }
-        binding.samsungTagsSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            samsungTagsToggle.dispatchTouchEvent(event)
-            true
-        }
 
         hdrVideoToggle = binding.hdrVideoSwitch
         hdrVideoToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.hdrVideo = isChecked
             camConfig.startCamera(true)
         }
-        binding.hdrVideoSwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            hdrVideoToggle.dispatchTouchEvent(event)
-            true
-        }
 
         fps60Toggle = binding.fps60Switch
         fps60Toggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.fps60 = isChecked
             camConfig.startCamera(true)
-        }
-        binding.fps60SwitchContainer.setOnTouchListener { _, event ->
-            event.setLocation(0f, 0f)
-            fps60Toggle.dispatchTouchEvent(event)
-            true
         }
 
         window?.attributes?.layoutInDisplayCutoutMode =
@@ -669,18 +561,6 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         )
-
-        var backgroundColor = ContextCompat.getColor(context, android.R.color.black)
-        backgroundColor = ColorUtils.setAlphaComponent(backgroundColor, 150)
-        val settingsDialogBackgroundDrawable =
-            ContextCompat.getDrawable(context, R.drawable.settings_bg)
-        settingsDialogBackgroundDrawable?.setTint(backgroundColor)
-        binding.settingsDialog.background = settingsDialogBackgroundDrawable
-
-        val moreSettingsBackgroundDrawable =
-            ContextCompat.getDrawable(context, R.drawable.settings_bg)
-        moreSettingsBackgroundDrawable?.setTint(backgroundColor)
-        binding.moreSettings.background = moreSettingsBackgroundDrawable
     }
 
     /**
@@ -744,31 +624,19 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
 
                 mScrollViewContent.viewTreeObserver.removeOnGlobalLayoutListener(this)
 
-                val settingsDialogHorizontalMargin =
+                val margin =
                     mActivity.resources.getDimensionPixelSize(R.dimen.settings_dialog_horizontal_margin)
-                val moreSettingsButtonTopPadding =
-                    (8 * mActivity.resources.displayMetrics.density).toInt()
-                val totalDialogHeight = moreSettingsButton.height + moreSettingsButtonTopPadding +
-                        dialog.height
-                val availableWidth = dialog.width - (settingsDialogHorizontalMargin * 4)
                 val regionHeight = previewRegion()?.height() ?: binding.root.measuredHeight
-                val availableHeight = availableWidth.coerceAtMost(regionHeight) -
-                        (totalDialogHeight - mScrollView.height)
 
-                val height = if (mScrollViewContent.height < mScrollView.height) {
-                    mScrollViewContent.height
-                } else {
-                    max(
-                        mScrollView.height.coerceAtMost(availableHeight),
-                        mScrollViewContent.height.coerceAtMost(availableHeight),
-                    )
+                // A little taller than wide, which leaves some of the preview to judge a setting by
+                val maxPanelHeight =
+                    (dialog.width * 5 / 4).coerceAtMost(regionHeight - margin * 2)
+                val availableHeight = maxPanelHeight - (dialog.height - mScrollView.height)
+
+                mScrollView.layoutParams = mScrollView.layoutParams.also {
+                    it.height =
+                        mScrollViewContent.height.coerceAtMost(availableHeight).coerceAtLeast(0)
                 }
-                val lp = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    height,
-                )
-
-                mScrollView.layoutParams = lp
             }
         })
     }
@@ -868,6 +736,10 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     }
 
     fun showOnlyRelevantSettings() {
+        binding.panelTitle.setText(
+            if (camConfig.isVideoMode) R.string.panel_video_settings else R.string.panel_photo_settings
+        )
+
         if (camConfig.isVideoMode) {
             includeAudioSetting.visibility = View.VISIBLE
             videoQualitySetting.visibility = View.VISIBLE
@@ -993,15 +865,13 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                 mActivity.bottomOverlay.setBackgroundColor(color)
             }
 
-            val colorAnimation2 = ValueAnimator.ofObject(ArgbEvaluator(), Color.WHITE, Color.BLACK)
+            val colorAnimation2 = ValueAnimator.ofObject(ArgbEvaluator(), tabTextColor, Color.BLACK)
             colorAnimation2.duration = 300
 
-            val selectedTextColor =
-                MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnPrimary)
-            val colorAnimation3 = ValueAnimator.ofObject(ArgbEvaluator(), selectedTextColor, Color.WHITE)
+            val colorAnimation3 = ValueAnimator.ofObject(ArgbEvaluator(), tabSelectedTextColor, Color.WHITE)
             colorAnimation3.duration = 300
 
-            var currentUnselectedColor = Color.WHITE
+            var currentUnselectedColor = tabTextColor
             colorAnimation2.addUpdateListener { animator ->
                 currentUnselectedColor = animator.animatedValue as Int
             }
@@ -1040,12 +910,10 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                 mActivity.bottomOverlay.setBackgroundColor(color)
             }
 
-            val colorAnimation2 = ValueAnimator.ofObject(ArgbEvaluator(), Color.BLACK, Color.WHITE)
+            val colorAnimation2 = ValueAnimator.ofObject(ArgbEvaluator(), Color.BLACK, tabTextColor)
             colorAnimation2.duration = 300
 
-            val selectedTextColor =
-                MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnPrimary)
-            val colorAnimation3 = ValueAnimator.ofObject(ArgbEvaluator(), Color.WHITE, selectedTextColor)
+            val colorAnimation3 = ValueAnimator.ofObject(ArgbEvaluator(), Color.WHITE, tabSelectedTextColor)
             colorAnimation3.duration = 300
 
             var currentUnselectedTextColor = Color.BLACK
@@ -1077,23 +945,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     }
 
     private val slideDownAnimation: Animation by lazy {
-        val anim = AnimationUtils.loadAnimation(
-            mActivity,
-            R.anim.slide_down
-        )
-
-        anim.setAnimationListener(object : Animation.AnimationListener {
-            override fun onAnimationStart(p0: Animation?) {}
-
-            override fun onAnimationEnd(p0: Animation?) {
-                moreSettingsButton.visibility = View.VISIBLE
-            }
-
-            override fun onAnimationRepeat(p0: Animation?) {}
-
-        })
-
-        anim
+        AnimationUtils.loadAnimation(mActivity, R.anim.slide_down)
     }
 
     val dismissHandler = Handler(Looper.myLooper()!!)
@@ -1110,9 +962,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         anim.setAnimationListener(
             object : Animation.AnimationListener {
 
-                override fun onAnimationStart(p0: Animation?) {
-                    moreSettingsButton.visibility = View.INVISIBLE
-                }
+                override fun onAnimationStart(p0: Animation?) {}
 
                 override fun onAnimationEnd(p0: Animation?) {
                     dismissHandler.removeCallbacks(dismissCallback)
@@ -1189,41 +1039,44 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         // The description has to travel with the drawable: this control cycles through four
         // states, so a fixed "Grid Toggle" label left a screen reader unable to report any of them
         val (icon, description) = when (camConfig.gridType) {
-            CamConfig.GridType.NONE -> R.drawable.grid_off_circle to R.string.grid_off
-            CamConfig.GridType.THREE_BY_THREE -> R.drawable.grid_3x3_circle to R.string.grid_3x3
-            CamConfig.GridType.FOUR_BY_FOUR -> R.drawable.grid_4x4_circle to R.string.grid_4x4
+            CamConfig.GridType.NONE -> R.drawable.grid_off to R.string.grid_off
+            CamConfig.GridType.THREE_BY_THREE -> R.drawable.grid_3x3 to R.string.grid_3x3
+            CamConfig.GridType.FOUR_BY_FOUR -> R.drawable.grid_4x4 to R.string.grid_4x4
             CamConfig.GridType.GOLDEN_RATIO ->
-                R.drawable.grid_goldenratio_circle to R.string.grid_golden_ratio
+                R.drawable.grid_goldenratio to R.string.grid_golden_ratio
         }
-        gridToggle.setImageResource(icon)
+        gridToggle.setIconResource(icon)
+        gridToggle.isChecked = camConfig.gridType != CamConfig.GridType.NONE
         gridToggle.contentDescription = mActivity.getString(description)
     }
 
     fun updateFlashMode() {
         val (icon, description) = if (camConfig.isFlashAvailable) {
             when (camConfig.flashMode) {
-                ImageCapture.FLASH_MODE_ON -> R.drawable.flash_on_circle to R.string.flash_on
-                ImageCapture.FLASH_MODE_AUTO -> R.drawable.flash_auto_circle to R.string.flash_auto
-                else -> R.drawable.flash_off_circle to R.string.flash_off
+                ImageCapture.FLASH_MODE_ON -> R.drawable.flash_on to R.string.flash_on
+                ImageCapture.FLASH_MODE_AUTO -> R.drawable.flash_auto to R.string.flash_auto
+                else -> R.drawable.flash_off to R.string.flash_off
             }
         } else if (camConfig.isScreenFlashAvailable &&
             camConfig.flashMode == ImageCapture.FLASH_MODE_SCREEN
         ) {
-            R.drawable.flash_on_circle to R.string.screen_flash
+            R.drawable.flash_on to R.string.screen_flash
         } else {
-            R.drawable.flash_off_circle to R.string.flash_off
+            R.drawable.flash_off to R.string.flash_off
         }
-        flashToggle.setImageResource(icon)
+        flashToggle.setIconResource(icon)
+        flashToggle.isChecked = icon != R.drawable.flash_off
         flashToggle.contentDescription = mActivity.getString(description)
     }
 
     /**
-     * The ratio itself is the toggle's on/off text, which its content description hides from
+     * The ratio itself is the toggle's text, which its content description hides from
      * accessibility services: announce it as the toggle's state instead.
      */
     private fun updateAspectRatioToggle(is16by9: Boolean) {
         aRToggle.isChecked = is16by9
         val ratio = if (is16by9) R.string.aspect_ratio_16_9 else R.string.aspect_ratio_4_3
+        aRToggle.setText(ratio)
         ViewCompat.setStateDescription(aRToggle, mActivity.getString(ratio))
     }
 

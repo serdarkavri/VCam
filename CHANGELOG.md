@@ -2,6 +2,17 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.35.0
+
+Material 3 Expressive arayüz, adım 3 ve 4 (ROADMAP 15.3, 15.4): sol üstten açılan ayar kutusu ve ayarlar sayfası baştan tasarlandı. Cihazda görsel doğrulama bekliyor.
+
+- **Ayar kutusu:** opak yüzey, 28dp köşe, üstte "Photo settings" / "Video settings" başlığı. "More settings" artık kutunun sağ üstündeki üç nokta düğmesi. Beş düğme (konum, oran, fener, flaş, ızgara) 56dp yuvarlak kare, açıkken vurgu renginde daireye dönüşüyor ve altında adı yazıyor.
+- **Satırlar:** kutu ve sayfa aynı parçalı listeyi kullanıyor (`ui/SettingsGroup.kt`, Material `ListItemLayout`). Gizli satırlar sayılmaz, dış köşeler hep görünen ilk ve son satırda. Anahtarlar tam boy, içinde onay ya da çarpı simgesi. Açılır listeler tonal hap.
+- **Ayarlar sayfası:** kaydırınca küçülen orta boy başlık, bölüm başına gruplu satırlar, kısa kalite alanı, depolama satırında sıfırlama düğmesi. Test düğmeleri "Diagnostics" bölümünde.
+- **Animasyon:** kutu sol üstteki ok düğmesinden büyüyerek açılıyor, oraya küçülerek kapanıyor.
+- **Düzeltme:** "Self illumination" kapatılınca mod şeridi eski renklere dönüyordu, artık temadaki renklerine dönüyor.
+- Ayar adları cümle yazımına geçti. Kullanılmayan 12 çizim ve eski ölçüler silindi.
+
 ## v1.34.1
 
 - **Düzeltme:** v1.34.0'da mod geçişi donuyordu (Viewfinder ve PhotoFoto'ya geçince bulanık kare vizörde kalıyor, kamera eski modda çalışıyordu). Seçili sekmenin kalın yazısı sekmeyi 1 piksel genişletiyor, `BottomTabLayout` şeridi yeniden yerleştirirken bekleyen mod geçişini iptal ediyordu. Seçili ve seçili olmayan sekme artık aynı yazı stilini kullanıyor.

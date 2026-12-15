@@ -2,6 +2,7 @@
 <resources>
     <!-- Base application theme. -->
     <style name="Theme.Camera" parent="Theme.Material3Expressive.Dark.NoActionBar">
+        <item name="materialSwitchStyle">@style/Widget.Vcam.Switch</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
 
         <item name="android:navigationBarColor">@android:color/transparent</item>
@@ -9,6 +10,7 @@
     </style>
 
     <style name="Theme.App" parent="Theme.Material3Expressive.DayNight.NoActionBar">
+        <item name="materialSwitchStyle">@style/Widget.Vcam.Switch</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
 
         <item name="android:navigationBarColor">@android:color/transparent</item>

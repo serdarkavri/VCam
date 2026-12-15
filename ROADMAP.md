@@ -77,9 +77,10 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 Hedef: tüm uygulama Pixel Kamera'nın son (10.1) Material 3 Expressive arayüzü baz alınarak. Views + Material 1.14.0, Compose yok. Karar kaydı ve Pixel kaynakları `docs/m3e.md`. Her adımda `tools/resvalidate` ile yerel kaynak doğrulaması, cihazda ekran görüntüsü.
 - [~] 15.1 Temel: Expressive temalar, dinamik renk, stil jetonları, cümle yazımı mod adları (v1.34.0, cihaz testi bekliyor)
 - [~] 15.2 Vizör: deklanşör, yan düğmeler, mod şeridi, üst ok, kayıt süresi, `LoadingIndicator`, fotomaton animasyonu (v1.34.0, cihaz testi bekliyor)
-- [ ] 15.3 Hızlı ayar paneli: şekil dönüşümlü tonal düğmeler (kare → daire), 28dp konteyner, anahtarlar
-- [ ] 15.4 Ayarlar sayfası: AppBar, gruplu konteynerler, ikonlu anahtarlar
+- [~] 15.3 Hızlı ayar paneli: şekil dönüşümlü düğmeler (kare → daire), 28dp konteyner, parçalı liste, "More settings" sağ üstte (v1.35.0, cihaz testi bekliyor)
+- [~] 15.4 Ayarlar sayfası: küçülen orta başlık, gruplu satırlar, ikonlu anahtarlar, "Diagnostics" bölümü (v1.35.0, cihaz testi bekliyor)
 - [ ] 15.5 Galeri, video oynatıcı, QR sonuç penceresi, diyaloglar
+- [ ] 15.7 "Liquid Glass" ek ayarı (kullanıcı isteği 2026-12-15): panel, ok düğmesi ve mod şeridi canlı vizörü kıran cam yüzey olur, varsayılan kapalı
 - [ ] 15.6 Yakınlaştırma çipleri, vizör çubukları, QR düğmeleri, yay animasyonları, erişilebilirlik ve büyük ekran gözden geçirme
 
 ## Faz 11: VcamPlus (Photon tabanlı, kullanıcı isteği 2026-12-10)

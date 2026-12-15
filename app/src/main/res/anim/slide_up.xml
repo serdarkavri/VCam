@@ -1,22 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<set
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Quick settings: goes back into the chevron -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fillAfter="true"
     android:fillEnabled="true"
-    android:fillAfter="true">
+    android:shareInterpolator="false">
+
+    <alpha
+        android:duration="160"
+        android:fromAlpha="1.0"
+        android:interpolator="@android:anim/linear_interpolator"
+        android:toAlpha="0.0"/>
 
     <scale
-        android:duration="@android:integer/config_shortAnimTime"
+        android:duration="160"
         android:fromXScale="1.0"
         android:fromYScale="1.0"
-        android:pivotX="50%"
-        android:pivotY="0%"
-        android:toXScale="-2.0"
-        android:toYScale="-2.0"/>
-
-    <translate
-        android:duration="@android:integer/config_shortAnimTime"
-        android:fromYDelta="0"
         android:interpolator="@android:anim/accelerate_interpolator"
-        android:toYDelta="-100%"/>
+        android:pivotX="10%"
+        android:pivotY="0%"
+        android:toXScale="0.8"
+        android:toYScale="0.8"/>
 
 </set>
