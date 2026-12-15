@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.5\0";
+const VERSION_CSTR: &[u8] = b"0.3.6\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -215,7 +215,7 @@ fn demosaic_chroma_at(
 /// towards 1.0. Applied on max(R, G, B) so saturated colors keep their hue.
 #[inline]
 fn highlight_shoulder(v: f32) -> f32 {
-    const KNEE: f32 = 0.62;
+    const KNEE: f32 = 0.46;
     if v <= KNEE {
         v
     } else {
@@ -241,8 +241,8 @@ fn natural_tone_srgb(x: f32) -> f32 {
     let v = x.clamp(0.0, 1.0);
     // Punchier filmic S-curve (14%) + subtle zero-anchored mid-shadow lift (6%) for crisp blacks
     let s = v * v * (3.0 - 2.0 * v);
-    let contrasted = v + 0.14 * (s - v);
-    let lift = 0.06 * v * (1.0 - v) * (1.0 - v);
+    let contrasted = v + 0.12 * (s - v);
+    let lift = 0.07 * v * (1.0 - v) * (1.0 - v);
     (contrasted + lift).clamp(0.0, 1.0)
 }
 
@@ -350,31 +350,42 @@ fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) 
 
     let c38 = (total * 38) / 100;
     let c55 = (total * 55) / 100;
+    let c94 = (total * 94) / 100;
     let mut acc = 0u64;
     let mut b38 = 96usize;
     let mut b55 = 128usize;
+    let mut b94 = 220usize;
     let mut got38 = false;
+    let mut got55 = false;
     for (i, &c) in hist.iter().enumerate() {
         acc += c as u64;
         if !got38 && acc >= c38 {
             b38 = i;
             got38 = true;
         }
-        if acc >= c55 {
+        if !got55 && acc >= c55 {
             b55 = i;
+            got55 = true;
+        }
+        if acc >= c94 {
+            b94 = i;
             break;
         }
     }
 
     let s38 = (b38 as f32 + 0.5) / 255.0;
     let s55 = (b55 as f32 + 0.5) / 255.0;
+    let s94 = (b94 as f32 + 0.5) / 255.0;
+    let lin94 = s94.powf(2.2);
+    let hl_cap = (0.78 / lin94.max(0.05)).clamp(1.0, 1.55);
+
     let blended_srgb = 0.45 * s38 + 0.55 * s55;
     if blended_srgb < 0.04 {
-        return 1.55;
+        return hl_cap;
     }
     let blended_lin = blended_srgb.powf(2.2);
     const TARGET_LIN: f32 = 0.145;
-    (TARGET_LIN / blended_lin).clamp(1.0, 1.55)
+    (TARGET_LIN / blended_lin).clamp(1.0, hl_cap)
 }
 
 /// Core 16-bit FP16 Bayer RAW -> minimal natural RGBA_8888 renderer (v0.3.0).
@@ -480,7 +491,7 @@ pub fn render_fp16_bayer(
             }
 
             let max_c = r.max(g).max(b);
-            if max_c > 0.62 {
+            if max_c > 0.46 {
                 let mapped = highlight_shoulder(max_c);
                 let scale = mapped / max_c;
                 r *= scale;
@@ -489,7 +500,7 @@ pub fn render_fp16_bayer(
             }
 
             // Subtle linear black-point trim to remove faint shadow haze without crushing detail
-            const BLACK_TRIM: f32 = 0.0025;
+            const BLACK_TRIM: f32 = 0.0015;
             let er = srgb_oetf((r - BLACK_TRIM).max(0.0));
             let eg = srgb_oetf((g - BLACK_TRIM).max(0.0));
             let eb = srgb_oetf((b - BLACK_TRIM).max(0.0));

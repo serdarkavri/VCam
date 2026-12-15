@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.33.10
+
+Rust RAW render motoru v0.3.6: sert ışıkta parlaklık patlaması önleme ve gölge kıvrım detayı iyileştirmesi.
+
+- **94. yüzdelik parlaklık koruması (`estimate_exposure_gain`):** Koyu iç mekân + parlak pencere/güneşli cilt sahnelerinde gain tavanı 94. yüzdeliğe göre sınırlandırıldı (`hl_cap`); güneş vuran yanak, kulak ve beyaz kart artık kolayca patlamaz.
+- **Yumuşak highlight omuzu (`highlight_shoulder`):** Eşik lineer `0.62 → 0.46` seviyesine çekilerek parlak cilt tonlarında daha pürüzsüz geçiş sağlandı.
+- **Gölge kıvrım detayı:** `BLACK_TRIM` `0.0025 → 0.0015`, S-curve `0.14 → 0.12` ve gölge açma `0.06 → 0.07` yapılarak siyah boyunluk/kumaş katlarındaki ezilme azaltıldı.
+
 ## v1.33.9
 
 Rust RAW render motoru v0.3.5: gökyüzü ve yaprak kenarlarındaki beyaz/mavi hale (halo) hatası düzeltildi.
