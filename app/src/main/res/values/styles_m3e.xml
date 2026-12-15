@@ -12,12 +12,13 @@
         <item name="cornerSize">30%</item>
     </style>
 
-    <!-- Mode strip: sentence case, the selected mode is emphasized. -->
+    <!--
+        Mode strip. Selected and unselected labels share this one style on purpose: a selected
+        label even one pixel wider moves every tab, and BottomTabLayout.onLayout() then drops the
+        mode switch that is waiting for the strip to settle. The pill and its color mark the
+        selected mode.
+    -->
     <style name="TextAppearance.Vcam.ModeTab" parent="TextAppearance.Material3.LabelLarge">
-        <item name="android:textAllCaps">false</item>
-    </style>
-
-    <style name="TextAppearance.Vcam.ModeTab.Selected" parent="TextAppearance.Material3.LabelLarge.Emphasized">
         <item name="android:textAllCaps">false</item>
     </style>
 

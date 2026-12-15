@@ -492,7 +492,6 @@
             app:tabIndicatorHeight="36dp"
             app:tabIndicatorColor="?attr/colorSecondaryContainer"
             app:tabTextAppearance="@style/TextAppearance.Vcam.ModeTab"
-            app:tabSelectedTextAppearance="@style/TextAppearance.Vcam.ModeTab.Selected"
             app:tabTextColor="?attr/colorOnSurface"
             app:tabSelectedTextColor="?attr/colorOnSecondaryContainer"
             android:background="@android:color/transparent"

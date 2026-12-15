@@ -26,7 +26,7 @@ Unverified (third-party only): Pixel 11 / Camera 11.0 (new icon, Magic Capture, 
 | Fallback | Android 10/11 get the Material baseline palette | Dynamic color needs API 31; the device is API 37 |
 | Accent | `colorPrimary*` only for state (selected toggle, switch on, recording); neutral surfaces `colorSurfaceContainer*` for chrome | Restraint: accent marks state, not decoration |
 | Shape | Rounded squares (`ShapeAppearance.Vcam.Square`, 30%) for side buttons and thumbnail; circle when selected or pressed; 28dp sheet/container corners | Pixel 10.1 vocabulary, shape = role/state |
-| Type | Sentence-case mode names; `textAppearance*` roles, `Emphasized` only for the selected mode and primary labels; sp, never dp, so text scales | Scannable, accessibility |
+| Type | Sentence-case mode names; `textAppearance*` roles, `Emphasized` only for primary labels, never for the selected mode (a wider selected tab makes `BottomTabLayout` drop the mode switch, v1.34.0 bug); sp, never dp, so text scales | Scannable, accessibility |
 | Motion | Springs (`motionSpring*`) for shape, scale and sheet movement; no animation is the only carrier of state; `ValueAnimator.areAnimatorsEnabled()` / system animator scale respected | Reduced-motion fallback |
 | Layout | Geometry the code reads (`threeButtons`, `camera_mode_tabs` height/margins, `repositionTabLayout`) is kept; styling changes inside it | The preview/tab maths in `MainActivity` depends on it |
 | IDs | No view id is removed or retyped to an incompatible class | viewBinding + Kotlin keep compiling; verified with `git diff` + grep |
@@ -37,7 +37,7 @@ Unverified (third-party only): Pixel 11 / Camera 11.0 (new icon, Magic Capture, 
 | :--- | :--- | :--- |
 | Shutter | white ring + grey/blue disc | solid white circle, translucent white ring; red dot in video, morphs to rounded stop square while recording |
 | Flip / gallery | outlined circles | tonal rounded squares; thumbnail rounded square |
-| Mode strip | all-caps text, primary pill | sentence case, secondary-container pill, emphasized selected label |
+| Mode strip | all-caps text, primary pill | sentence case, secondary-container pill marks the selected mode |
 | Settings chevron | surface pill | surface-container pill |
 | Recording timer | red pill | dark pill with a red dot |
 | Loader | grey ring | `LoadingIndicator` |

@@ -2,6 +2,10 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.34.1
+
+- **Düzeltme:** v1.34.0'da mod geçişi donuyordu (Viewfinder ve PhotoFoto'ya geçince bulanık kare vizörde kalıyor, kamera eski modda çalışıyordu). Seçili sekmenin kalın yazısı sekmeyi 1 piksel genişletiyor, `BottomTabLayout` şeridi yeniden yerleştirirken bekleyen mod geçişini iptal ediyordu. Seçili ve seçili olmayan sekme artık aynı yazı stilini kullanıyor.
+
 ## v1.34.0
 
 Material 3 Expressive arayüz, adım 1 ve 2 (ROADMAP Faz 15): tema temeli ve vizör. Pixel Kamera 10.1 arayüzü baz alındı (`docs/m3e.md`). Cihazda görsel doğrulama bekliyor.
