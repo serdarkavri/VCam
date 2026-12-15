@@ -10,28 +10,27 @@ import java.util.Locale;
 import java.util.stream.IntStream;
 
 /**
- * Sam Engine (ROADMAP Faz 12.3/12.4): the tone of the stock Samsung camera, one curve per camera
- * side. The curves come from tools/samfit, which compares photos of the same scene taken with the
- * Samsung camera and with Vcam (docs/sam-engine.md). Only photos are compared, no Samsung code.
+ * Sam Engine (ROADMAP Faz 12.3/12.4/12.5): stock-camera-inspired tone and crisp micro-texture,
+ * one curve per camera side. Only photos are compared, no Samsung code.
  * <p>
- * Like samfit's model, a pixel's luma (BT.601 weights on the 8-bit sRGB values) goes through the
- * curve and all three channels are scaled by the same gain, so brightness changes and hue stays.
- * Highlights that would push a channel past 255 pull smoothly towards the pixel's target luma
- * instead of clipping channels independently and shifting hue. At high ISO the curve's offset from
- * the diagonal attenuates smoothly so low-light merge noise is not amplified.
+ * A pixel's luma (BT.601 weights on 8-bit sRGB) goes through a monotone cubic curve and all three
+ * channels are scaled by the same gain so hue stays intact. Highlights that would push a channel
+ * past 255 pull smoothly towards the pixel's target luma instead of clipping independently. After
+ * tone mapping, a fast luminance-only noise-gated unsharp mask restores fine texture (hair,
+ * stubble, fabric) without amplifying flat-area noise or adding colour halos.
  */
 public final class SamTone {
     private static final String TAG = "SamTone";
 
     /** Bumped whenever a curve or its application changes; the photo's EXIF Software tag carries it. */
-    public static final int VERSION = 3;
+    public static final int VERSION = 5;
 
-    // Vcam luma to Samsung luma, after white balance (samfit fit, 2026-12-11). Front: 3 warm lamp
-    // scenes and 1 dim room at ISO ~900; a dim room whose Samsung photo is darker at every tone
-    // is left out, that is exposure, not tone. Back: 2 warm lamp scenes.
+    // Front curve v5: deeper, dimensional indoor lighting (rich blacks, natural facial shadow
+    // modeling, controlled highlights without washing out forehead/cheeks). All shadow/midtone
+    // slopes stay <= 1.05 so low-light merge noise is never amplified.
     private static final float[][] FRONT_POINTS = {
-            {15, 10}, {23, 15}, {37, 30}, {53, 52}, {70, 74}, {88, 94}, {109, 113}, {122, 133},
-            {139, 147}, {152, 164}, {166, 183}, {180, 194},
+            {15, 7}, {25, 13}, {40, 26}, {64, 48}, {96, 80}, {128, 111},
+            {160, 143}, {192, 176}, {224, 211},
     };
     private static final float[][] BACK_POINTS = {
             {15, 12}, {27, 19}, {37, 29}, {53, 56}, {69, 75}, {88, 95}, {102, 114},
@@ -46,22 +45,29 @@ public final class SamTone {
     private static final int GAIN_ONE = 1 << GAIN_BITS;
     private static final int GAIN_HALF = 1 << (GAIN_BITS - 1);
 
-    // ISO-adaptive attenuation (Faz 12.4): full curve up to ISO_FULL, tapering linearly in log2(ISO)
-    // down to MIN_STRENGTH at ISO_MIN so dim scenes stay natural without amplifying noise.
-    private static final int ISO_FULL = 400;
+    // ISO-adaptive attenuation (Faz 12.4): full curve up to ISO_FULL, tapering gently down to
+    // MIN_STRENGTH at ISO_MIN so dim rooms still keep their dimensional tone without crushing.
+    private static final int ISO_FULL = 800;
     private static final int ISO_MIN = 3200;
-    private static final float MIN_STRENGTH = 0.35f;
+    private static final float MIN_STRENGTH = 0.60f;
     private static final double LOG_ISO_FULL = Math.log(ISO_FULL);
     private static final double LOG_ISO_SPAN = Math.log(ISO_MIN) - LOG_ISO_FULL;
+
+    // Luminance-only noise-gated micro-detail sharpening (Faz 12.5)
+    private static final float FRONT_SHARP_AMOUNT = 0.45f;
+    private static final float BACK_SHARP_AMOUNT = 0.30f;
+    private static final int MAX_SHARP_DELTA = 16;
 
     private static SamTone front;
     private static SamTone back;
 
     private final String side;
+    private final boolean frontFacing;
     private final int[] gain = new int[STEPS + 1];
 
-    private SamTone(String side, float[][] points) {
+    private SamTone(String side, boolean frontFacing, float[][] points) {
         this.side = side;
+        this.frontFacing = frontFacing;
         float[] outputs = smoothed(points);
         float[] xs = new float[points.length + 2];
         float[] ys = new float[points.length + 2];
@@ -86,10 +92,10 @@ public final class SamTone {
     /** The curve of one camera side. */
     static synchronized SamTone forSide(boolean frontFacing) {
         if (frontFacing) {
-            if (front == null) front = new SamTone("front", FRONT_POINTS);
+            if (front == null) front = new SamTone("front", true, FRONT_POINTS);
             return front;
         }
-        if (back == null) back = new SamTone("back", BACK_POINTS);
+        if (back == null) back = new SamTone("back", false, BACK_POINTS);
         return back;
     }
 
@@ -102,9 +108,10 @@ public final class SamTone {
     }
 
     /**
-     * Applies the curve in place to RGBA_8888 pixels, row by row without padding.
+     * Applies the tone curve and luminance-only micro-detail sharpening in place to RGBA_8888
+     * pixels, row by row without padding.
      *
-     * @param iso shot ISO for low-light attenuation, or 0 if unknown
+     * @param iso shot ISO for low-light attenuation and noise gate, or 0 if unknown
      * @return concise report for EXIF ImageDescription
      */
     String apply(ByteBuffer pixels, int width, int height, int iso) {
@@ -115,13 +122,17 @@ public final class SamTone {
         }
         float strength = strengthForIso(iso);
         int[] activeGain = tableForStrength(strength);
+        byte[] yPlane = new byte[width * height];
         int bands = Math.max(1, Runtime.getRuntime().availableProcessors());
+
+        // Pass 1: tone curve + highlight roll-off, saving post-tone luma for micro-detail pass
         IntStream.range(0, bands).parallel().forEach(band -> {
             IntBuffer rows = photo.duplicate();
             int[] line = new int[width];
             for (int y = band * height / bands, end = (band + 1) * height / bands; y < end; y++) {
                 rows.position(y * width);
                 rows.get(line);
+                int rowOffset = y * width;
                 for (int x = 0; x < width; x++) {
                     // RGBA bytes read little-endian are 0xAABBGGRR
                     int p = line[x];
@@ -134,10 +145,10 @@ public final class SamTone {
                     int rOut = (r * k + GAIN_HALF) >> GAIN_BITS;
                     int gOut = (g * k + GAIN_HALF) >> GAIN_BITS;
                     int bOut = (b * k + GAIN_HALF) >> GAIN_BITS;
+                    int yOut = Math.min(255, (luma4 * k + (1 << (GAIN_BITS + 1))) >> (GAIN_BITS + 2));
                     int highest = Math.max(rOut, Math.max(gOut, bOut));
                     if (highest > 255) {
                         // Pull towards the pixel's target luma so hue stays intact instead of clipping
-                        int yOut = Math.min(255, (luma4 * k + (1 << (GAIN_BITS + 1))) >> (GAIN_BITS + 2));
                         if (yOut >= 255) {
                             rOut = 255;
                             gOut = 255;
@@ -149,6 +160,7 @@ public final class SamTone {
                             bOut = clamp8(yOut + Math.round(keep * (bOut - yOut)));
                         }
                     }
+                    yPlane[rowOffset + x] = (byte) yOut;
                     line[x] = p & 0xFF000000
                             | bOut << 16
                             | gOut << 8
@@ -158,8 +170,53 @@ public final class SamTone {
                 rows.put(line);
             }
         });
-        String report = String.format(Locale.US, "%s v%d, iso %d, strength %.2f, %d ms",
-                side, VERSION, iso, strength, SystemClock.elapsedRealtime() - start);
+
+        // Pass 2: luminance-only noise-gated micro-detail sharpening (preserves flat areas)
+        float sharpAmount = frontFacing ? FRONT_SHARP_AMOUNT : BACK_SHARP_AMOUNT;
+        int noiseGate = 3 + (iso > 800 ? 1 : 0) + (iso > 1600 ? 1 : 0);
+        if (width > 2 && height > 2) {
+            IntStream.range(0, bands).parallel().forEach(band -> {
+                IntBuffer rows = photo.duplicate();
+                int[] line = new int[width];
+                int yStart = Math.max(1, band * height / bands);
+                int yEnd = Math.min(height - 1, (band + 1) * height / bands);
+                for (int y = yStart; y < yEnd; y++) {
+                    rows.position(y * width);
+                    rows.get(line);
+                    int prev = (y - 1) * width;
+                    int curr = y * width;
+                    int next = (y + 1) * width;
+                    for (int x = 1; x < width - 1; x++) {
+                        int c = yPlane[curr + x] & 0xFF;
+                        int blur = (4 * c
+                                + 2 * ((yPlane[curr + x - 1] & 0xFF) + (yPlane[curr + x + 1] & 0xFF)
+                                + (yPlane[prev + x] & 0xFF) + (yPlane[next + x] & 0xFF))
+                                + (yPlane[prev + x - 1] & 0xFF) + (yPlane[prev + x + 1] & 0xFF)
+                                + (yPlane[next + x - 1] & 0xFF) + (yPlane[next + x + 1] & 0xFF)
+                                + 8) >> 4;
+                        int diff = c - blur;
+                        int absDiff = Math.abs(diff);
+                        if (absDiff <= noiseGate) continue;
+                        int effective = diff > 0 ? diff - noiseGate : diff + noiseGate;
+                        int delta = Math.round(effective * sharpAmount);
+                        if (delta == 0) continue;
+                        if (delta > MAX_SHARP_DELTA) delta = MAX_SHARP_DELTA;
+                        else if (delta < -MAX_SHARP_DELTA) delta = -MAX_SHARP_DELTA;
+
+                        int p = line[x];
+                        int r = clamp8((p & 255) + delta);
+                        int g = clamp8((p >>> 8 & 255) + delta);
+                        int b = clamp8((p >>> 16 & 255) + delta);
+                        line[x] = p & 0xFF000000 | b << 16 | g << 8 | r;
+                    }
+                    rows.position(y * width);
+                    rows.put(line);
+                }
+            });
+        }
+
+        String report = String.format(Locale.US, "%s v%d, iso %d, strength %.2f, gate %d, %d ms",
+                side, VERSION, iso, strength, noiseGate, SystemClock.elapsedRealtime() - start);
         Log.i(TAG, report);
         return report;
     }
@@ -177,9 +234,7 @@ public final class SamTone {
     /**
      * The points' outputs, their offsets from the diagonal smoothed 1-2-1 with the end points
      * kept. Medians of neighbouring luma bins wobble by a few levels, and a steep piece of the
-     * curve grows the low light noise the merge leaves: the first front curve rose with slope 2.5
-     * between 54 and 70 and blotched skin at ISO 900. Smoothing brings the steepest slope down to
-     * about 1.3 (front) and 1.4 (back) for a mean colour error at most 0.2 higher on the pairs.
+     * curve grows the low light noise the merge leaves.
      */
     private static float[] smoothed(float[][] points) {
         int n = points.length;

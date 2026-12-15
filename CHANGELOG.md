@@ -2,6 +2,15 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.32.1
+
+Ön kamera (VcamPlus LUT v6 + Sam Engine v5): boyutlu iç mekân tonu, cilt rengi düzeltmesi ve gürültü kapılı doku netleştirme.
+
+- Boyutlu iç mekân tonu (`SamTone` v5): ön kamera eğrisi derin siyahlar (`15→7`, `25→13`), doğal yüz gölge modellemesi (`64→48`, `128→111`) ve kontrollü parlak alanlarla (`192→176`) güncellendi; `ISO_FULL 800`, `MIN_STRENGTH 0.60`.
+- Gürültü kapılı luma doku netleştirme (`SamTone.apply` Pass 2): yalnız parlaklık (Y) kanalında 3×3 Gauss farkı + ISO'ya bağlı yumuşak gürültü eşiği (`gate 3–5`, `±16` sınırlı, ön `0.45` / arka `0.30`). Düz alanlarda kumlanmayı artırmadan sakal, saç, kaş ve kumaş dokusunu netleştirir.
+- Cilt rengi ve gölge düzeltmesi (`VcamPlus` LUT v6): sıcak cilt/turuncu tonlara seçici kırmızı kısma (`0.955`) + hafif mavi denge (`1.020`), dudak/sakal çevresi turuncu leke sönümlemesi, erken parlak alan doygunluk yumuşatması (`HIGHLIGHTS_FROM 0.60`), siyah kumaşta yeşilimsi gölge bastırma (`SHADOW_SATURATION 0.25`) ve daraltılmış `faceLift` eşikleri (`0.68 / 0.48 / 0.32`).
+- EXIF Software: `VcamPlus Sam 5`.
+
 ## v1.32.0
 
 Sam Engine v3: çift ton eğrisi çakışması kaldırıldı, parlak alan renk koruması, ISO duyarlı sönümleme ve `samfit` EXIF/doku analizi eklendi.

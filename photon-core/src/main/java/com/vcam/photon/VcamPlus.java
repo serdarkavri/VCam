@@ -37,36 +37,35 @@ public final class VcamPlus {
     private static final String LOOK_KEY = "pref_tunable_initial_postlut";
     private static final String LOOK_PREFIX = "vcamplus_";
     // Part of the file name: raise it when a curve or a colour constant changes
-    private static final int LOOK_VERSION = 5;
+    private static final int LOOK_VERSION = 6;
     // Photon's tiled table: 8 x 8 tiles of 64 x 64, one tile per blue level
     private static final int TILES = 8;
     private static final int LEVELS = 64;
 
-    // Output brightness for input brightness. Measured on the S25 Ultra, Photon's photos against
-    // the stock camera's of the same scenes: Photon is a little brighter, in the shadows most. The
-    // rear camera goes only half of the way.
+    // Output brightness for input brightness. Front curve rolls off upper skin highlights (176-232)
+    // so indoor overhead light does not blow out forehead/cheeks while keeping deep blacks.
     private static final int[] FRONT_TONE_IN = {0, 16, 44, 80, 136, 176, 200, 232, 255};
-    private static final int[] FRONT_TONE_OUT = {0, 8, 36, 70, 126, 167, 193, 233, 255};
+    private static final int[] FRONT_TONE_OUT = {0, 9, 36, 70, 125, 162, 186, 222, 255};
     private static final int[] REAR_TONE_IN = {0, 40, 72, 112, 160, 210, 255};
     private static final int[] REAR_TONE_OUT = {0, 31, 63, 106, 157, 210, 255};
-    // Front camera colour. Photon's differs from the stock camera's in a different direction from
-    // one light to the next, so only little is changed.
-    private static final float FRONT_BLUE = 0.985f;
-    private static final float FRONT_SATURATION = 0.93f;
-    // Strong colours keep nearly all of theirs
-    private static final float FRONT_VIVID_SATURATION = 0.98f;
+    // Front camera colour: tame warm red/orange skin cast and orange mouth-corner blotches without
+    // shifting neutral white walls.
+    private static final float FRONT_SKIN_RED = 0.955f;
+    private static final float FRONT_SKIN_BLUE = 1.020f;
+    private static final float FRONT_SATURATION = 0.86f;
+    // Strong colours keep most of theirs
+    private static final float FRONT_VIVID_SATURATION = 0.94f;
     private static final float MUTED_UP_TO = 0.45f;
     private static final float VIVID_FROM = 0.80f;
-    // Black cloth comes out greenish: greens fade below this brightness
-    private static final float SHADOWS_BELOW = 0.30f;
-    private static final float SHADOW_SATURATION = 0.4f;
-    // Bright skin and window light lose a little colour towards white
-    private static final float HIGHLIGHTS_FROM = 0.72f;
-    private static final float HIGHLIGHT_SATURATION = 0.8f;
-    // A selfie's face is lifted when the light on it is below these shares of the frame's, one
-    // strength for each: the gamma that raises the dark and middle tones
-    private static final float[] FACE_SHADED_BELOW = {0.90f, 0.65f, 0.45f};
-    private static final float[] FACE_LIFT_GAMMA = {0.88f, 0.76f, 0.65f};
+    // Black cloth comes out greenish/lifted: neutralize shadow colour cast below this brightness
+    private static final float SHADOWS_BELOW = 0.28f;
+    private static final float SHADOW_SATURATION = 0.25f;
+    // Bright skin and highlights roll off chroma earlier to avoid red/pink clipping on cheeks/nose
+    private static final float HIGHLIGHTS_FROM = 0.60f;
+    private static final float HIGHLIGHT_SATURATION = 0.72f;
+    // A selfie's face is lifted only when genuinely backlit/shaded, not in normal indoor light
+    private static final float[] FACE_SHADED_BELOW = {0.68f, 0.48f, 0.32f};
+    private static final float[] FACE_LIFT_GAMMA = {0.90f, 0.78f, 0.66f};
     // Lifted skin turns red: the share of colour each strength takes out of all but strong colours
     private static final float[] FACE_LIFT_FADE = {0.08f, 0.17f, 0.25f};
     // The lift comes in above the blacks and goes again before the highlights
@@ -298,19 +297,32 @@ public final class VcamPlus {
 
     // Hue and saturation of one colour of the front camera. Its brightness stays.
     private static void frontColour(float[] rgb, float luma, float fade) {
-        rgb[2] *= FRONT_BLUE;
-        scale(rgb, luma / luma(rgb));
-
         float highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
+        if (highest <= 0) return;
+
+        // Apply red/orange cooling selectively to warm skin/orange hues (R > G > B), leaving
+        // neutral white walls and cool tones untouched.
+        float warmSkin = smooth(0.02f, 0.14f, (rgb[0] - rgb[1]) / highest)
+                * smooth(0.02f, 0.14f, (rgb[1] - rgb[2]) / highest);
+        if (warmSkin > 0) {
+            rgb[0] *= 1f - (1f - FRONT_SKIN_RED) * warmSkin;
+            rgb[2] *= 1f + (FRONT_SKIN_BLUE - 1f) * warmSkin;
+            float newLuma = luma(rgb);
+            if (newLuma > 0) scale(rgb, luma / newLuma);
+        }
+
+        highest = Math.max(rgb[0], Math.max(rgb[1], rgb[2]));
         float lowest = Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
         float vivid = Math.max(0, Math.min(1,
                 ((highest - lowest) / highest - MUTED_UP_TO) / (VIVID_FROM - MUTED_UP_TO)));
         float saturation = FRONT_SATURATION
                 + (FRONT_VIVID_SATURATION - FRONT_SATURATION) * vivid;
+        // Extra chroma restraint on warm orange skin blotches around mouth/stubble
+        saturation *= 1f - 0.10f * warmSkin;
         saturation *= 1 - fade * (1 - vivid);
-        float green = smooth(-0.04f, 0.04f, (rgb[1] - rgb[0]) / highest);
+        float green = smooth(-0.06f, 0.04f, (rgb[1] - rgb[0]) / highest);
         float shadow = Math.max(0, 1 - luma / SHADOWS_BELOW);
-        saturation *= 1 - (1 - SHADOW_SATURATION) * shadow * green;
+        saturation *= 1 - (1 - SHADOW_SATURATION) * shadow * (0.5f + 0.5f * green);
         saturation *= 1 - (1 - HIGHLIGHT_SATURATION) * smooth(HIGHLIGHTS_FROM, 1, luma);
         for (int i = 0; i < 3; i++) rgb[i] = luma + saturation * (rgb[i] - luma);
     }
