@@ -62,8 +62,11 @@ public final class NpuDenoiser {
     private Delegate delegate;
     private volatile String backend = "none";
     private volatile String failure;
+    private static final long RETRY_COOLDOWN_MS = 10_000L;
+
     private volatile boolean ready;
     private volatile long loadMs;
+    private volatile long lastFailureMs;
 
     private NpuDenoiser(Context context) {
         this.context = context.getApplicationContext();
@@ -74,9 +77,14 @@ public final class NpuDenoiser {
         return instance;
     }
 
-    /** Loads and compiles the network in the background; calling it again does nothing. */
+    /** Loads and compiles the network in the background; retries after cooldown if a prior load failed. */
     public synchronized void prepare() {
-        if (loading == null) loading = worker.submit(this::load);
+        if (loading != null) return;
+        if (!ready && lastFailureMs > 0
+                && System.currentTimeMillis() - lastFailureMs < RETRY_COOLDOWN_MS) {
+            return;
+        }
+        loading = worker.submit(this::load);
     }
 
     public boolean isReady() {
@@ -230,6 +238,10 @@ public final class NpuDenoiser {
             }
         } else {
             Log.w(TAG, "NPU denoiser: no backend (" + failure + ")");
+            lastFailureMs = System.currentTimeMillis();
+            synchronized (this) {
+                loading = null;
+            }
         }
     }
 
@@ -292,6 +304,7 @@ public final class NpuDenoiser {
 
     private void closeBackend() {
         ready = false;
+        lastFailureMs = System.currentTimeMillis();
         if (interpreter != null) interpreter.close();
         interpreter = null;
         if (delegate instanceof AutoCloseable) {
@@ -303,15 +316,59 @@ public final class NpuDenoiser {
         }
         delegate = null;
         backend = "none";
+        synchronized (this) {
+            loading = null;
+        }
+    }
+
+    private static float smoothstep(float t) {
+        float c = Math.max(0f, Math.min(1f, t));
+        return c * c * (3f - 2f * c);
+    }
+
+    private static int[] tileStarts(int size, int step) {
+        int count = 1;
+        for (int t = 0; Math.min(t, size - TILE) < size - TILE; t += step) count++;
+        int[] starts = new int[count];
+        int i = 0;
+        for (int t = 0; ; t += step) {
+            int pos = Math.min(t, size - TILE);
+            starts[i++] = pos;
+            if (pos == size - TILE) break;
+        }
+        return starts;
     }
 
     // Tiles of TILE pixels every TILE - OVERLAP, the last flush with the edge; each tile's output
-    // fades in over the overlap with what its left and upper neighbours already wrote. A tile
-    // whose noise (grid) is below skipBelow keeps its pixels. counts gets tiles run and skipped.
+    // fades in over the left/top overlap and also fades out on right/bottom edges whenever the
+    // adjacent tile is skipped as clean, preventing hard 1 px tile seams.
     private long run(ByteBuffer pixels, int w, int h, int ch, float strength, NoiseGrid grid,
                      float skipBelow, int[] counts) {
         long start = System.nanoTime();
         if (w < TILE || h < TILE) return 0;
+        final int step = TILE - OVERLAP;
+        int[] xs = tileStarts(w, step);
+        int[] ys = tileStarts(h, step);
+        int nx = xs.length;
+        int ny = ys.length;
+        boolean[][] active = new boolean[ny][nx];
+        int activeCount = 0;
+        for (int iy = 0; iy < ny; iy++) {
+            for (int ix = 0; ix < nx; ix++) {
+                boolean runTile = grid == null
+                        || grid.noise(xs[ix], ys[iy], TILE, TILE, TILE_QUANTILE) >= skipBelow;
+                active[iy][ix] = runTile;
+                if (runTile) activeCount++;
+            }
+        }
+        if (activeCount == 0) {
+            if (counts != null) {
+                counts[0] = 0;
+                counts[1] = nx * ny;
+            }
+            return (System.nanoTime() - start) / 1_000_000;
+        }
+
         ByteBuffer px = pixels.duplicate();
         px.clear();
         // The original, for the input and the blend: native memory, a 12 MP RGBA copy is 48 MB
@@ -328,62 +385,69 @@ public final class NpuDenoiser {
         byte[] source = new byte[TILE * ch];
         byte[] row = new byte[TILE * ch];
         final int plane = TILE * TILE;
-        final int step = TILE - OVERLAP;
         int tiles = 0, skipped = 0;
-        for (int ty = 0; ; ty += step) {
-            int y0 = Math.min(ty, h - TILE);
-            for (int tx = 0; ; tx += step) {
-                int x0 = Math.min(tx, w - TILE);
-                if (grid != null && grid.noise(x0, y0, TILE, TILE, TILE_QUANTILE) < skipBelow) {
+        for (int iy = 0; iy < ny; iy++) {
+            int y0 = ys[iy];
+            for (int ix = 0; ix < nx; ix++) {
+                int x0 = xs[ix];
+                if (!active[iy][ix]) {
                     skipped++;
-                } else {
-                    for (int y = 0; y < TILE; y++) {
-                        original.position(((y0 + y) * w + x0) * ch);
-                        original.get(source);
-                        for (int x = 0; x < TILE; x++) {
-                            int p = y * TILE + x;
-                            in[p] = (source[ch * x] & 0xFF) * (1f / 255);
-                            in[plane + p] = (source[ch * x + 1] & 0xFF) * (1f / 255);
-                            in[2 * plane + p] = (source[ch * x + 2] & 0xFF) * (1f / 255);
-                        }
-                    }
-                    input.clear();
-                    input.put(in);
-                    inputBytes.rewind();
-                    outputBytes.rewind();
-                    interpreter.run(inputBytes, outputBytes);
-                    output.clear();
-                    output.get(out);
-                    // Overlap with what is already written: the tile's left and top edges fade in
-                    int left = x0 > 0 ? OVERLAP : 0;
-                    int top = y0 > 0 ? OVERLAP : 0;
-                    for (int y = 0; y < TILE; y++) {
-                        int at = ((y0 + y) * w + x0) * ch;
-                        original.position(at);
-                        original.get(source);
-                        px.position(at);
-                        px.get(row);
-                        float wy = top > 0 ? Math.min(1f, (y + 0.5f) / top) : 1f;
-                        for (int x = 0; x < TILE; x++) {
-                            float wx = left > 0 ? Math.min(1f, (x + 0.5f) / left) : 1f;
-                            float fade = wx * wy;
-                            int p = y * TILE + x;
-                            for (int c = 0; c < 3; c++) {
-                                float src = (source[ch * x + c] & 0xFF) * (1f / 255);
-                                float clean = src + strength * (out[c * plane + p] - src);
-                                float before = (row[ch * x + c] & 0xFF) * (1f / 255);
-                                float v = before + fade * (clean - before);
-                                row[ch * x + c] = (byte) Math.max(0, Math.min(255, Math.round(v * 255)));
-                            }
-                        }
-                        px.position(at);
-                        px.put(row);
-                    }
-                    tiles++;
+                    continue;
                 }
-                if (x0 == w - TILE) break;
+                for (int y = 0; y < TILE; y++) {
+                    original.position(((y0 + y) * w + x0) * ch);
+                    original.get(source);
+                    for (int x = 0; x < TILE; x++) {
+                        int p = y * TILE + x;
+                        in[p] = (source[ch * x] & 0xFF) * (1f / 255);
+                        in[plane + p] = (source[ch * x + 1] & 0xFF) * (1f / 255);
+                        in[2 * plane + p] = (source[ch * x + 2] & 0xFF) * (1f / 255);
+                    }
+                }
+                input.clear();
+                input.put(in);
+                inputBytes.rewind();
+                outputBytes.rewind();
+                interpreter.run(inputBytes, outputBytes);
+                output.clear();
+                output.get(out);
+                // Smoothstep feather on left/top overlap, plus right/bottom feather when neighbor is skipped
+                int left = x0 > 0 ? OVERLAP : 0;
+                int top = y0 > 0 ? OVERLAP : 0;
+                int right = (ix + 1 < nx && !active[iy][ix + 1]) ? OVERLAP : 0;
+                int bottom = (iy + 1 < ny && !active[iy + 1][ix]) ? OVERLAP : 0;
+                for (int y = 0; y < TILE; y++) {
+                    int at = ((y0 + y) * w + x0) * ch;
+                    original.position(at);
+                    original.get(source);
+                    px.position(at);
+                    px.get(row);
+                    float wy = 1f;
+                    if (top > 0 && y < top) wy = Math.min(wy, smoothstep((y + 0.5f) / top));
+                    if (bottom > 0 && y >= TILE - bottom) {
+                        wy = Math.min(wy, smoothstep((TILE - y - 0.5f) / bottom));
+                    }
+                    for (int x = 0; x < TILE; x++) {
+                        float wx = 1f;
+                        if (left > 0 && x < left) wx = Math.min(wx, smoothstep((x + 0.5f) / left));
+                        if (right > 0 && x >= TILE - right) {
+                            wx = Math.min(wx, smoothstep((TILE - x - 0.5f) / right));
+                        }
+                        float fade = wx * wy;
+                        int p = y * TILE + x;
+                        for (int c = 0; c < 3; c++) {
+                            float src = (source[ch * x + c] & 0xFF) * (1f / 255);
+                            float clean = src + strength * (out[c * plane + p] - src);
+                            float before = (row[ch * x + c] & 0xFF) * (1f / 255);
+                            float v = before + fade * (clean - before);
+                            row[ch * x + c] = (byte) Math.max(0, Math.min(255, Math.round(v * 255)));
+                        }
+                    }
+                    px.position(at);
+                    px.put(row);
+                }
+                tiles++;
             }
-            if (y0 == h - TILE) break;
         }
         if (counts != null) {
             counts[0] = tiles;

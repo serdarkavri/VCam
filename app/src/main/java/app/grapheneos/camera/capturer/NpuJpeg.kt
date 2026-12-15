@@ -25,6 +25,9 @@ object NpuJpeg {
             return Outcome(null, "not ready (${denoiser.backend()}" +
                     (denoiser.failure()?.let { ", $it" } ?: "") + ")")
         }
+        if (denoiser.backend() != "NPU") {
+            return Outcome(null, "skipped on ${denoiser.backend()} (slow)")
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         if (bounds.outWidth.toLong() * bounds.outHeight > MAX_PIXELS) {
@@ -43,7 +46,11 @@ object NpuJpeg {
             // ARGB_8888 is R, G, B, A in memory
             val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
             bitmap.copyPixelsToBuffer(pixels)
-            val result = denoiser.denoisePhoto(pixels, bitmap.width, bitmap.height, 4)
+            val result = try {
+                denoiser.denoisePhoto(pixels, bitmap.width, bitmap.height, 4)
+            } catch (e: Throwable) {
+                return Outcome(null, "failed (${e.message ?: e.javaClass.simpleName})")
+            }
             if (!result.changed) return Outcome(null, result.report)
             pixels.rewind()
             bitmap.copyPixelsFromBuffer(pixels)

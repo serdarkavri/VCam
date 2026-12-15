@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.33.5
+
+NPU Denoiser (`:npu-denoise`) kararlılık, döşeme birleşim izi ve bellek düzeltmeleri.
+
+- **4 kenarlı smoothstep döşeme harmanlama (`NpuDenoiser.run`):** Gürültülü bir döşemenin sağındaki veya altındaki temiz döşeme atlandığında oluşan sert 1 px kare birleşim izi giderildi; ayrıca tüm döşemeler temizse 48 MB kopya bellek hiç ayrılmıyor.
+- **Geçici hata sonrası otomatik toparlanma:** QNN/NPU geçici hata verdiğinde motor kalıcı olarak kilitlenmek yerine 10 saniye bekleme sonrası yeniden başlatılabiliyor.
+- **Gereksiz JPEG açmayı engelleme (`NpuJpeg.denoise`):** Backend `NPU` değilse 12 MP JPEG açma ve ~96 MB bellek ayırma atlanıyor; olası çalışma zamanı hataları fotoğrafı kaybetmeden orijinal JPEG'e düşüyor.
+
 ## v1.33.4
 
 Rust RAW render motoru v0.3.1: daha tok siyahlar ve net kontrast ince ayarı.
