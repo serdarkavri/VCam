@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.9\0";
+const VERSION_CSTR: &[u8] = b"0.4.0\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -211,39 +211,35 @@ fn demosaic_chroma_at(
     }
 }
 
-/// Piecewise highlight shoulder: 1:1 linear below `KNEE`, smooth roll-off above `KNEE`
-/// towards 1.0. Applied on max(R, G, B) so saturated colors keep their hue.
+/// Highlight shoulder: 1:1 linear below `KNEE`, smooth roll-off above it that reaches 1.0 exactly
+/// at `white`, the brightest level of the scene (1.0 = no compression). Applied on max(R, G, B) so
+/// saturated colors keep their hue.
 #[inline]
-fn highlight_shoulder(v: f32) -> f32 {
+fn highlight_shoulder(v: f32, white: f32) -> f32 {
     const KNEE: f32 = 0.46;
     if v <= KNEE {
-        v
-    } else {
-        let over = v - KNEE;
-        let head = 1.0 - KNEE;
-        KNEE + head * (over / (over + head))
+        return v;
     }
+    let head = 1.0 - KNEE;
+    let x = (v - KNEE) / head;
+    let xw = ((white - KNEE) / head).max(1.0);
+    (KNEE + head * x * (1.0 + x / (xw * xw)) / (1.0 + x)).min(1.0)
 }
 
-/// Natural backlit-aware tone curve in sRGB space:
-/// - Preserves true 0.0 blacks (black garments stay deep black)
-/// - Gives a gentle +0.035 (+0.25 EV) lift in dark-midtones (0.10..0.45) so backlit faces &
-///   foliage remain readable without Photon-style HDR flattening
-/// - Keeps mild S-curve contrast in midtones
-#[inline]
 #[inline]
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Tone curve in sRGB space: 0 stays 0 and 1 stays 1, an S-curve keeps blacks deep, and a lift
+/// centered on the upper midtones gives skin and walls the light a phone camera gives them.
 fn natural_tone_srgb(x: f32) -> f32 {
     let v = x.clamp(0.0, 1.0);
-    // Punchier filmic S-curve (14%) + subtle zero-anchored mid-shadow lift (6%) for crisp blacks
     let s = v * v * (3.0 - 2.0 * v);
-    let contrasted = v + 0.12 * (s - v);
-    let lift = 0.07 * v * (1.0 - v) * (1.0 - v);
-    (contrasted + lift).clamp(0.0, 1.0)
+    let mids = 0.30 * v * v * (1.0 - v);
+    let shadows = 0.03 * v * (1.0 - v) * (1.0 - v);
+    (v + 0.20 * (s - v) + mids + shadows).clamp(0.0, 1.0)
 }
 
 /// Apply tone curve mostly on luminance (75% luma-preserving + 25% per-channel) so contrast
@@ -315,9 +311,11 @@ fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     (nr.clamp(0.0, 1.0), ng.clamp(0.0, 1.0), nb.clamp(0.0, 1.0))
 }
 
-/// Backlit-aware conservative exposure gain (1.0 ..= 1.55):
+/// Backlit-aware exposure gain (1.0 ..= MAX_GAIN), held back by the 94th percentile:
 /// Blends 38th and 55th percentiles so bright skies don't starve foreground faces/shadows of gain.
 fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) -> f32 {
+    const MAX_GAIN: f32 = 1.9;
+    const HIGHLIGHT_TARGET: f32 = 1.0;
     let mut hist = [0u32; 256];
     let mut total = 0u64;
     let step_y = (height / 256).max(2) & !1;
@@ -377,15 +375,57 @@ fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) 
     let s55 = (b55 as f32 + 0.5) / 255.0;
     let s94 = (b94 as f32 + 0.5) / 255.0;
     let lin94 = s94.powf(2.2);
-    let hl_cap = (0.78 / lin94.max(0.05)).clamp(1.0, 1.55);
+    let hl_cap = (HIGHLIGHT_TARGET / lin94.max(0.05)).clamp(1.0, MAX_GAIN);
 
     let blended_srgb = 0.45 * s38 + 0.55 * s55;
     if blended_srgb < 0.04 {
         return hl_cap;
     }
     let blended_lin = blended_srgb.powf(2.2);
-    const TARGET_LIN: f32 = 0.145;
+    const TARGET_LIN: f32 = 0.29;
     (TARGET_LIN / blended_lin).clamp(1.0, hl_cap)
+}
+
+/// The level that becomes white (1.0 ..= 2.2): the 99.5th percentile of the brightest channel after
+/// `gain`, in display space. A scene without strong highlights keeps its whites white, not grey.
+fn estimate_white(
+    bayer: &[f32],
+    green: &[f32],
+    width: usize,
+    height: usize,
+    cfa: i32,
+    cam_to_display: &[f32; 9],
+    gain: f32,
+) -> f32 {
+    const BINS: usize = 512;
+    const MAX_WHITE: f32 = 2.2;
+    let mut hist = [0u32; BINS];
+    let mut total = 0u32;
+    // Odd steps visit all four CFA sites
+    let step_y = (height / 256).max(1) | 1;
+    let step_x = (width / 256).max(1) | 1;
+    for y in (0..height).step_by(step_y) {
+        for x in (0..width).step_by(step_x) {
+            let ch = cfa_channel(cfa, x, y);
+            let c = demosaic_chroma_at(bayer, green, width, height, x, y, ch);
+            let m = cam_to_display;
+            let r = m[0] * c[0] + m[1] * c[1] + m[2] * c[2];
+            let g = m[3] * c[0] + m[4] * c[1] + m[5] * c[2];
+            let b = m[6] * c[0] + m[7] * c[1] + m[8] * c[2];
+            let peak = (r.max(g).max(b) * gain / MAX_WHITE).clamp(0.0, 1.0);
+            hist[((peak * BINS as f32) as usize).min(BINS - 1)] += 1;
+            total += 1;
+        }
+    }
+    let above = total / 200;
+    let mut acc = 0u32;
+    for i in (0..BINS).rev() {
+        acc += hist[i];
+        if acc > above {
+            return ((i + 1) as f32 / BINS as f32 * MAX_WHITE).clamp(1.0, MAX_WHITE);
+        }
+    }
+    1.0
 }
 
 /// Shadow luma above this is never denoised.
@@ -521,7 +561,7 @@ fn denoise_shadow_luma(
 ///
 /// Pipeline:
 /// 1. FP16 -> f32 + lens-shading gain map + white-balance normalization
-/// 2. Backlit-aware conservative exposure gain (1.0..=1.55x)
+/// 2. Backlit-aware exposure gain (1.0..=1.9x) and scene white point
 /// 3. Hamilton-Adams 2-pass directional Bayer demosaic (clean fine edges, minimal moire)
 /// 4. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices
 /// 5. Clipped highlight white recovery + hue-preserving peak-channel shoulder
@@ -584,10 +624,17 @@ pub fn render_fp16_bayer(
     let gain = estimate_exposure_gain(&bayer, width, height, cfa);
     let green = demosaic_green_directional(&bayer, width, height, cfa);
 
+    let cam_to_display = [
+        ccm[0] * wp[0], ccm[1] * wp[1], ccm[2] * wp[2],
+        ccm[3] * wp[0], ccm[4] * wp[1], ccm[5] * wp[2],
+        ccm[6] * wp[0], ccm[7] * wp[1], ccm[8] * wp[2],
+    ];
+    let white = estimate_white(&bayer, &green, width, height, cfa, &cam_to_display, gain);
+
     let mut srgb_buf = vec![0.0f32; pixel_count * 3];
     let mut luma_buf = vec![0.0f32; pixel_count];
 
-    const SAT_BOOST: f32 = 1.09;
+    const SAT_BOOST: f32 = 1.15;
 
     for y in 0..height {
         for x in 0..width {
@@ -606,8 +653,10 @@ pub fn render_fp16_bayer(
             let mut b = (ccm[6] * cr + ccm[7] * cg + ccm[8] * cb).max(0.0);
 
             let lin_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            if lin_luma > 1.35 || (wb_min > 0.88 && wb_max > 1.05) {
-                let luma_desat = ((lin_luma - 1.35) / 0.85).clamp(0.0, 1.0);
+            // Sensor level, before the gain: a brighter exposure must not bleach unclipped colors
+            let sensor_luma = lin_luma / gain;
+            if sensor_luma > 1.35 || (wb_min > 0.88 && wb_max > 1.05) {
+                let luma_desat = ((sensor_luma - 1.35) / 0.85).clamp(0.0, 1.0);
                 let clip_desat = if wb_min > 0.88 && wb_max > 1.05 {
                     ((wb_min - 0.88) / 0.25).clamp(0.0, 1.0)
                 } else {
@@ -622,7 +671,7 @@ pub fn render_fp16_bayer(
 
             let max_c = r.max(g).max(b);
             if max_c > 0.46 {
-                let mapped = highlight_shoulder(max_c);
+                let mapped = highlight_shoulder(max_c, white);
                 let scale = mapped / max_c;
                 r *= scale;
                 g *= scale;
@@ -891,6 +940,36 @@ mod tests {
         assert_eq!(natural_tone_srgb(0.0), 0.0);
         assert!((natural_tone_srgb(1.0) - 1.0).abs() < 1e-6);
         assert!(natural_tone_srgb(0.5) > 0.49 && natural_tone_srgb(0.5) < 0.55);
+    }
+
+    #[test]
+    fn shoulder_reaches_white_and_never_turns_back() {
+        for white in [1.0f32, 1.3, 2.2] {
+            assert!((highlight_shoulder(white, white) - 1.0).abs() < 1e-5);
+            let mut last = 0.0;
+            for i in 0..=300 {
+                let v = highlight_shoulder(i as f32 * 0.01, white);
+                assert!(v >= last && v <= 1.0, "white {white}, step {i}");
+                last = v;
+            }
+        }
+        // Nothing above white 1.0: no compression at all
+        assert!((highlight_shoulder(0.8, 1.0) - 0.8).abs() < 1e-5);
+    }
+
+    #[test]
+    fn bright_wall_is_white_not_grey() {
+        // Mostly mid-grey with a bright wall, unclipped: the wall must come out near white
+        let (w, h) = (64usize, 64usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| f32_to_f16_simple(if i % w < 48 { 0.16 } else { 0.57 }))
+            .collect();
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(&raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, &mut out)
+            .unwrap();
+        let wall = out[(32 * w + 56) * 4];
+        assert!(wall > 235, "wall was {wall}");
     }
 
     #[test]
