@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.5
+
+Rust RAW render motoru v0.3.9: karanlık köşelerdeki parlaklık kumlanması azaltıldı.
+
+- **Gölgeye özel parlaklık gürültü filtresi (`denoise_shadow_luma`):** Lens gölgeleme çarpanı karanlık köşelerde gürültüyü de yükseltiyordu; v0.3.8 yalnız renk gürültüsünü temizliyordu. Koyu alanlarda (`luma < 0.24`) 5×5 (adım-2) kenar korumalı ortalama uygulanır, daha parlak alanlar değişmez.
+- **Yerel gürültü ölçümü (`ShadowNoise`):** Filtre gücü 32 px bloklarla ölçülür: köşede güçlü, temiz gölgede zayıf. Gölgesi temiz fotoğrafta hiç çalışmaz.
+- Filtrelenen gölgede keskinleştirme aynı oranda kısılır.
+
 ## v1.36.4
 
 NPU Denoiser detay koruma güncellemesi: bulanıklaştırma ve çamurlaşma giderildi.

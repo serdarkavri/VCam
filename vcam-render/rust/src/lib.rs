@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.3.8\0";
+const VERSION_CSTR: &[u8] = b"0.3.9\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -388,6 +388,135 @@ fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) 
     (TARGET_LIN / blended_lin).clamp(1.0, hl_cap)
 }
 
+/// Shadow luma above this is never denoised.
+const SHADOW_DN_END: f32 = 0.24;
+
+/// Luma noise (sRGB, 0..1) of the dark parts of the photo, one value per `BLOCK` px block.
+struct ShadowNoise {
+    cols: usize,
+    rows: usize,
+    sigma: Vec<f32>,
+}
+
+impl ShadowNoise {
+    const BLOCK: usize = 32;
+
+    /// Immerkaer's Laplacian estimate at stride 2 (demosaiced grain spans several pixels).
+    /// Texture reads as noise, so every block takes the lowest value around it, capped by the
+    /// photo's own quiet dark blocks. None when there are no dark blocks or they are clean.
+    fn measure(luma: &[f32], w: usize, h: usize) -> Option<ShadowNoise> {
+        const B: usize = ShadowNoise::BLOCK;
+        let cols = w / B;
+        let rows = h / B;
+        if cols == 0 || rows == 0 {
+            return None;
+        }
+        let mut raw = vec![-1.0f32; cols * rows];
+        let mut dark: Vec<f32> = Vec::new();
+        for r in 0..rows {
+            for c in 0..cols {
+                let (mut sum, mut level, mut n) = (0.0f32, 0.0f32, 0.0f32);
+                for y in (r * B + 2)..(r * B + B - 2) {
+                    let up = (y - 2) * w;
+                    let mid = y * w;
+                    let down = (y + 2) * w;
+                    for x in (c * B + 2)..(c * B + B - 2) {
+                        let v = luma[up + x - 2] + luma[up + x + 2] + luma[down + x - 2]
+                            + luma[down + x + 2]
+                            + 4.0 * luma[mid + x]
+                            - 2.0 * (luma[up + x] + luma[down + x] + luma[mid + x - 2]
+                                + luma[mid + x + 2]);
+                        sum += v.abs();
+                        level += luma[mid + x];
+                        n += 1.0;
+                    }
+                }
+                level /= n;
+                // Clipped black hides its noise, brighter blocks are not ours
+                if level > 0.02 && level < SHADOW_DN_END {
+                    let s = sum / n * (1.253_314_1 / 6.0);
+                    raw[r * cols + c] = s;
+                    dark.push(s);
+                }
+            }
+        }
+        if dark.is_empty() {
+            return None;
+        }
+        dark.sort_by(|a, b| a.total_cmp(b));
+        let quiet = dark[dark.len() / 4];
+        if quiet < 0.0008 {
+            return None;
+        }
+        let cap = (quiet * 4.0).min(0.03);
+        let mut sigma = vec![quiet; cols * rows];
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut low = f32::MAX;
+                for nr in r.saturating_sub(1)..=(r + 1).min(rows - 1) {
+                    for nc in c.saturating_sub(1)..=(c + 1).min(cols - 1) {
+                        let s = raw[nr * cols + nc];
+                        if s >= 0.0 {
+                            low = low.min(s);
+                        }
+                    }
+                }
+                if low < f32::MAX {
+                    sigma[r * cols + c] = low.min(cap);
+                }
+            }
+        }
+        Some(ShadowNoise { cols, rows, sigma })
+    }
+
+    /// Bilinear between block centers, so blocks leave no seams.
+    #[inline]
+    fn at(&self, x: usize, y: usize) -> f32 {
+        let b = ShadowNoise::BLOCK as f32;
+        let fx = ((x as f32 + 0.5) / b - 0.5).clamp(0.0, (self.cols - 1) as f32);
+        let fy = ((y as f32 + 0.5) / b - 0.5).clamp(0.0, (self.rows - 1) as f32);
+        let x0 = fx as usize;
+        let y0 = fy as usize;
+        let x1 = (x0 + 1).min(self.cols - 1);
+        let y1 = (y0 + 1).min(self.rows - 1);
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+        let s = |cx: usize, cy: usize| self.sigma[cy * self.cols + cx];
+        let top = s(x0, y0) + (s(x1, y0) - s(x0, y0)) * tx;
+        let bot = s(x0, y1) + (s(x1, y1) - s(x0, y1)) * tx;
+        top + (bot - top) * ty
+    }
+}
+
+/// Mean of the 5x5 stride-2 neighbors that differ from `c` by less than 4 sigma (the difference of
+/// two noisy pixels has 1.4 sigma itself): grain averages out, while fabric folds and edges
+/// stronger than the noise stay.
+#[inline]
+fn denoise_shadow_luma(
+    luma: &[f32],
+    w: usize,
+    h: usize,
+    x: usize,
+    y: usize,
+    c: f32,
+    sigma: f32,
+) -> f32 {
+    let inv = 1.0 / (16.0 * sigma * sigma).max(1e-12);
+    let mut sum = 0.0f32;
+    let mut weights = 0.0f32;
+    for dy in [-4isize, -2, 0, 2, 4] {
+        for dx in [-4isize, -2, 0, 2, 4] {
+            let v = at(luma, w, h, x as isize + dx, y as isize + dy);
+            let d = v - c;
+            let k = (1.0 - d * d * inv).max(0.0);
+            let k = k * k;
+            sum += v * k;
+            weights += k;
+        }
+    }
+    sum / weights
+}
+
 /// Core 16-bit FP16 Bayer RAW -> minimal natural RGBA_8888 renderer (v0.3.0).
 ///
 /// Pipeline:
@@ -397,6 +526,7 @@ fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) 
 /// 4. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices
 /// 5. Clipped highlight white recovery + hue-preserving peak-channel shoulder
 /// 6. Zero-anchored backlit-friendly tone curve + shadow-aware luma micro-sharpening
+/// 7. Shadow-only chroma smoothing and noise-adaptive luma denoise
 #[allow(clippy::too_many_arguments)]
 pub fn render_fp16_bayer(
     raw_f16: &[u16],
@@ -544,6 +674,8 @@ pub fn render_fp16_bayer(
     const SHARP_AMOUNT: f32 = 0.36;
     const NOISE_GATE: f32 = 0.012;
     const MAX_DELTA: f32 = 0.055;
+    const SHADOW_DN_STRENGTH: f32 = 0.85;
+    let shadow_noise = ShadowNoise::measure(&luma_buf, width, height);
 
     for y in 0..height {
         let ym1 = y.saturating_sub(1);
@@ -570,12 +702,22 @@ pub fn render_fp16_bayer(
             let abs_diff = diff.abs();
             // Attenuate sharpening in deep shadows (c < 0.25) so noise doesn't get amplified
             let shadow_atten = ((c - 0.08) / 0.22).clamp(0.35, 1.0);
-            let delta = if abs_diff > NOISE_GATE {
+            let mut delta = if abs_diff > NOISE_GATE {
                 let gated = diff.signum() * (abs_diff - NOISE_GATE);
                 (gated * SHARP_AMOUNT * shadow_atten).clamp(-MAX_DELTA, MAX_DELTA)
             } else {
                 0.0
             };
+
+            // Lens-shading gain lifts luma grain in dark corners; clean it and don't sharpen it
+            if c < SHADOW_DN_END {
+                if let Some(noise) = &shadow_noise {
+                    let w_dn = (1.0 - smoothstep(0.12, SHADOW_DN_END, c)) * SHADOW_DN_STRENGTH;
+                    let clean =
+                        denoise_shadow_luma(&luma_buf, width, height, x, y, c, noise.at(x, y));
+                    delta = delta * (1.0 - w_dn) + (clean - c) * w_dn;
+                }
+            }
 
             let mut r_f = srgb_buf[idx * 3];
             let mut g_f = srgb_buf[idx * 3 + 1];
@@ -771,6 +913,55 @@ mod tests {
             assert_eq!(out[idx + 3], 255);
             assert!(out[idx] > 100 && out[idx] < 165, "gray was {}", out[idx]);
         }
+    }
+
+    /// Flat `level` with Gaussian-like grain of `sd`, from a fixed-seed generator.
+    fn grainy(w: usize, h: usize, sd: f32, level: impl Fn(usize) -> f32) -> Vec<f32> {
+        let mut seed = 0x2545_f491u32;
+        let mut uniform = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        (0..w * h)
+            .map(|i| {
+                let g: f32 = (0..12).map(|_| uniform()).sum::<f32>() - 6.0;
+                level(i % w) + sd * g
+            })
+            .collect()
+    }
+
+    fn mean_sd(v: &[f32]) -> (f32, f32) {
+        let m = v.iter().sum::<f32>() / v.len() as f32;
+        let var = v.iter().map(|x| (x - m) * (x - m)).sum::<f32>() / v.len() as f32;
+        (m, var.sqrt())
+    }
+
+    #[test]
+    fn shadow_denoise_cleans_grain_and_keeps_edges() {
+        let (w, h) = (128usize, 128usize);
+        let luma = grainy(w, h, 0.008, |x| if x < 64 { 0.06 } else { 0.12 });
+        let noise = ShadowNoise::measure(&luma, w, h).expect("dark grain must be measured");
+        let clean: Vec<f32> = (0..w * h)
+            .map(|i| denoise_shadow_luma(&luma, w, h, i % w, i / w, luma[i], noise.at(i % w, i / w)))
+            .collect();
+        let column = |v: &[f32], a: usize, b: usize| -> Vec<f32> {
+            (0..h).flat_map(|y| v[y * w + a..y * w + b].to_vec()).collect()
+        };
+        let (_, before) = mean_sd(&column(&luma, 8, 56));
+        let (_, after) = mean_sd(&column(&clean, 8, 56));
+        assert!(after < before * 0.5, "grain {before} -> {after}");
+        let (left, _) = mean_sd(&column(&clean, 62, 64));
+        let (right, _) = mean_sd(&column(&clean, 64, 66));
+        assert!(right - left > 0.055, "edge kept only {}", right - left);
+    }
+
+    #[test]
+    fn shadow_denoise_skips_clean_and_bright_photos() {
+        let (w, h) = (96usize, 96usize);
+        assert!(ShadowNoise::measure(&vec![0.1; w * h], w, h).is_none());
+        assert!(ShadowNoise::measure(&grainy(w, h, 0.01, |_| 0.5), w, h).is_none());
     }
 
     #[test]
