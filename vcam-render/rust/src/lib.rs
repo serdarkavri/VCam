@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.4.0\0";
+const VERSION_CSTR: &[u8] = b"0.5.0\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -105,6 +105,16 @@ fn srgb_oetf(x: f32) -> f32 {
         v * 12.92
     } else {
         1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[inline]
+fn srgb_eotf(x: f32) -> f32 {
+    let v = x.clamp(0.0, 1.0);
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -216,7 +226,7 @@ fn demosaic_chroma_at(
 /// saturated colors keep their hue.
 #[inline]
 fn highlight_shoulder(v: f32, white: f32) -> f32 {
-    const KNEE: f32 = 0.46;
+    const KNEE: f32 = 0.62;
     if v <= KNEE {
         return v;
     }
@@ -232,71 +242,81 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Tone curve in sRGB space: 0 stays 0 and 1 stays 1, an S-curve keeps blacks deep, and a lift
-/// centered on the upper midtones gives skin and walls the light a phone camera gives them.
+/// Tone curve in sRGB space: 0 stays 0 and 1 stays 1, an S-curve keeps blacks deep, and a moderate
+/// lift centered on the upper midtones gives skin and walls natural light without blowing highlights.
 fn natural_tone_srgb(x: f32) -> f32 {
     let v = x.clamp(0.0, 1.0);
     let s = v * v * (3.0 - 2.0 * v);
-    let mids = 0.30 * v * v * (1.0 - v);
-    let shadows = 0.03 * v * (1.0 - v) * (1.0 - v);
-    (v + 0.20 * (s - v) + mids + shadows).clamp(0.0, 1.0)
+    let mids = 0.18 * v * v * (1.0 - v);
+    (v + 0.22 * (s - v) + mids).clamp(0.0, 1.0)
 }
 
-/// Apply tone curve mostly on luminance (75% luma-preserving + 25% per-channel) so contrast
-/// deepens blacks and 3D shading without exaggerating pinkish-red skin chroma.
+/// Apply tone curve mostly on luminance (75% luma-preserving + 25% per-channel) with smooth
+/// hue-preserving highlight roll-off toward target luminance so sunlit skin never clips red.
 #[inline]
 fn apply_tone_luma_preserving(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let pr = natural_tone_srgb(r);
     let pg = natural_tone_srgb(g);
     let pb = natural_tone_srgb(b);
 
-    let y = 0.299 * r + 0.587 * g + 0.114 * b;
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if y <= 1e-5 {
         return (pr, pg, pb);
     }
     let ty = natural_tone_srgb(y);
     let scale = ty / y;
-    let lr = (r * scale).clamp(0.0, 1.0);
-    let lg = (g * scale).clamp(0.0, 1.0);
-    let lb = (b * scale).clamp(0.0, 1.0);
+    let (mut sr0, mut sg0, mut sb0) = (r * scale, g * scale, b * scale);
+    let peak = sr0.max(sg0).max(sb0);
+    if peak > 1.0 && peak > ty + 1e-5 {
+        let keep = ((1.0 - ty) / (peak - ty)).clamp(0.0, 1.0);
+        sr0 = ty + (sr0 - ty) * keep;
+        sg0 = ty + (sg0 - ty) * keep;
+        sb0 = ty + (sb0 - ty) * keep;
+    }
+    let lr = sr0.clamp(0.0, 1.0);
+    let lg = sg0.clamp(0.0, 1.0);
+    let lb = sb0.clamp(0.0, 1.0);
 
     (
-        (0.20 * lr + 0.80 * pr).clamp(0.0, 1.0),
-        (0.20 * lg + 0.80 * pg).clamp(0.0, 1.0),
-        (0.20 * lb + 0.80 * pb).clamp(0.0, 1.0),
+        (0.75 * lr + 0.25 * pr).clamp(0.0, 1.0),
+        (0.75 * lg + 0.25 * pg).clamp(0.0, 1.0),
+        (0.75 * lb + 0.25 * pb).clamp(0.0, 1.0),
     )
 }
 
 /// Gentle portrait skin-hue harmony in sRGB:
-/// Nudges pinkish-red skin tones (+5.5 deg) toward warm golden-peach and softly calms excess
-/// cheek/nose redness (-10% sat) while leaving vivid safety orange (sat > 0.58) and neutrals untouched.
+/// Pulls pinkish/magenta skin tones (h_deg < 16 deg) toward natural warm peach without shifting
+/// already-warm skin orange, and softly calms excess cheek/nose redness (stronger in highlights)
+/// while leaving vivid safety orange (sat > 0.56) and neutrals untouched.
 #[inline]
 fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let max_c = r.max(g).max(b);
     let min_c = r.min(g).min(b);
     let delta = max_c - min_c;
-    if delta < 0.02 || max_c < 0.18 || max_c > 0.96 || r < max_c {
+    if delta < 0.02 || max_c < 0.16 || max_c > 0.98 || r < max_c {
         return (r, g, b);
     }
     let sat = delta / max_c;
-    if sat < 0.07 || sat > 0.58 {
+    if sat < 0.06 || sat > 0.56 {
         return (r, g, b);
     }
     let h_deg = 60.0 * ((g - b) / delta); // -60..+60 in R-dominant sector
-    if h_deg < -22.0 || h_deg > 24.0 {
+    if h_deg < -28.0 || h_deg > 22.0 {
         return (r, g, b);
     }
 
-    let w_h = smoothstep(-22.0, -5.0, h_deg) * (1.0 - smoothstep(14.0, 24.0, h_deg));
-    let w_s = smoothstep(0.07, 0.14, sat) * (1.0 - smoothstep(0.42, 0.58, sat));
-    let w_l = smoothstep(0.20, 0.32, max_c) * (1.0 - smoothstep(0.86, 0.96, max_c));
+    let w_h = smoothstep(-28.0, -8.0, h_deg) * (1.0 - smoothstep(14.0, 22.0, h_deg));
+    let w_s = smoothstep(0.06, 0.13, sat) * (1.0 - smoothstep(0.42, 0.56, sat));
+    let w_l = smoothstep(0.18, 0.28, max_c) * (1.0 - smoothstep(0.90, 0.98, max_c));
     let w = w_h * w_s * w_l;
     if w <= 1e-4 {
         return (r, g, b);
     }
 
-    let new_h = h_deg + 3.2 * w;
-    let new_sat = (sat * (1.0 + 0.08 * w)).min(0.58);
+    let hue_pull = (16.0 - h_deg).max(0.0) * 0.55 * w;
+    let new_h = h_deg + hue_pull;
+    let hl_calm = 0.14 * smoothstep(0.68, 0.92, max_c);
+    let new_sat = (sat * (1.0 - (0.08 + hl_calm) * w)).min(0.56);
     let new_delta = new_sat * max_c;
     let nr = max_c;
     let (ng, nb) = if new_h >= 0.0 {
@@ -311,11 +331,18 @@ fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     (nr.clamp(0.0, 1.0), ng.clamp(0.0, 1.0), nb.clamp(0.0, 1.0))
 }
 
-/// Backlit-aware exposure gain (1.0 ..= MAX_GAIN), held back by the 94th percentile:
-/// Blends 38th and 55th percentiles so bright skies don't starve foreground faces/shadows of gain.
-fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) -> f32 {
-    const MAX_GAIN: f32 = 1.9;
-    const HIGHLIGHT_TARGET: f32 = 1.0;
+struct SceneStats {
+    gain: f32,
+    s005: f32,
+    s10: f32,
+    lin94: f32,
+}
+
+/// Backlit-aware exposure gain (1.0 ..= MAX_GAIN) and scene percentiles on Bayer green.
+fn estimate_exposure_stats(bayer: &[f32], width: usize, height: usize, cfa: i32) -> SceneStats {
+    const MAX_GAIN: f32 = 2.15;
+    const HIGHLIGHT_TARGET: f32 = 0.98;
+    const TARGET_LIN: f32 = 0.25;
     let mut hist = [0u32; 256];
     let mut total = 0u64;
     let step_y = (height / 256).max(2) & !1;
@@ -343,20 +370,34 @@ fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) 
     }
 
     if total == 0 {
-        return 1.0;
+        return SceneStats {
+            gain: 1.0,
+            s005: 0.0,
+            s10: 0.0,
+            lin94: 0.7,
+        };
     }
 
-    let c38 = (total * 38) / 100;
-    let c55 = (total * 55) / 100;
-    let c94 = (total * 94) / 100;
+    let pct_count = |num: u64, den: u64| (total * num) / den;
+    let c005 = pct_count(5, 1000).max(1);
+    let c10 = pct_count(10, 100);
+    let c38 = pct_count(38, 100);
+    let c55 = pct_count(55, 100);
+    let c94 = pct_count(94, 100);
+
     let mut acc = 0u64;
-    let mut b38 = 96usize;
-    let mut b55 = 128usize;
-    let mut b94 = 220usize;
-    let mut got38 = false;
-    let mut got55 = false;
+    let (mut b005, mut b10, mut b38, mut b55, mut b94) = (0usize, 32, 96, 128, 220);
+    let (mut got005, mut got10, mut got38, mut got55) = (false, false, false, false);
     for (i, &c) in hist.iter().enumerate() {
         acc += c as u64;
+        if !got005 && acc >= c005 {
+            b005 = i;
+            got005 = true;
+        }
+        if !got10 && acc >= c10 {
+            b10 = i;
+            got10 = true;
+        }
         if !got38 && acc >= c38 {
             b38 = i;
             got38 = true;
@@ -371,23 +412,34 @@ fn estimate_exposure_gain(bayer: &[f32], width: usize, height: usize, cfa: i32) 
         }
     }
 
-    let s38 = (b38 as f32 + 0.5) / 255.0;
-    let s55 = (b55 as f32 + 0.5) / 255.0;
-    let s94 = (b94 as f32 + 0.5) / 255.0;
+    let to_s = |b: usize| (b as f32 + 0.5) / 255.0;
+    let s005 = to_s(b005);
+    let s10 = to_s(b10);
+    let s38 = to_s(b38);
+    let s55 = to_s(b55);
+    let s94 = to_s(b94);
     let lin94 = s94.powf(2.2);
     let hl_cap = (HIGHLIGHT_TARGET / lin94.max(0.05)).clamp(1.0, MAX_GAIN);
 
     let blended_srgb = 0.45 * s38 + 0.55 * s55;
-    if blended_srgb < 0.04 {
-        return hl_cap;
+    let gain = if blended_srgb < 0.04 {
+        hl_cap
+    } else {
+        let blended_lin = blended_srgb.powf(2.2);
+        (TARGET_LIN / blended_lin).clamp(1.0, hl_cap)
+    };
+
+    SceneStats {
+        gain,
+        s005,
+        s10,
+        lin94,
     }
-    let blended_lin = blended_srgb.powf(2.2);
-    const TARGET_LIN: f32 = 0.29;
-    (TARGET_LIN / blended_lin).clamp(1.0, hl_cap)
 }
 
-/// The level that becomes white (1.0 ..= 2.2): the 99.5th percentile of the brightest channel after
-/// `gain`, in display space. A scene without strong highlights keeps its whites white, not grey.
+/// Estimates `(white, white_boost)` within the central 85% margin (so corner LSC gains cannot
+/// inflate `white`). Returns `white` in `1.0 ..= MAX_WHITE` for the highlight shoulder and
+/// `white_boost` in `1.0 ..= 1.75` to normalize underexposed bright walls up to clean white.
 fn estimate_white(
     bayer: &[f32],
     green: &[f32],
@@ -396,19 +448,31 @@ fn estimate_white(
     cfa: i32,
     cam_to_display: &[f32; 9],
     gain: f32,
-) -> f32 {
+) -> (f32, f32) {
     const BINS: usize = 512;
-    const MAX_WHITE: f32 = 2.2;
+    const MAX_WHITE: f32 = 1.65;
     let mut hist = [0u32; BINS];
     let mut total = 0u32;
+    let (x_start, x_end, y_start, y_end) = if width >= 32 && height >= 32 {
+        (
+            width * 7 / 100,
+            width * 93 / 100,
+            height * 7 / 100,
+            height * 93 / 100,
+        )
+    } else {
+        (0, width, 0, height)
+    };
+    let span_w = x_end.saturating_sub(x_start).max(1);
+    let span_h = y_end.saturating_sub(y_start).max(1);
     // Odd steps visit all four CFA sites
-    let step_y = (height / 256).max(1) | 1;
-    let step_x = (width / 256).max(1) | 1;
-    for y in (0..height).step_by(step_y) {
-        for x in (0..width).step_by(step_x) {
+    let step_y = (span_h / 256).max(1) | 1;
+    let step_x = (span_w / 256).max(1) | 1;
+    let m = cam_to_display;
+    for y in (y_start..y_end).step_by(step_y) {
+        for x in (x_start..x_end).step_by(step_x) {
             let ch = cfa_channel(cfa, x, y);
             let c = demosaic_chroma_at(bayer, green, width, height, x, y, ch);
-            let m = cam_to_display;
             let r = m[0] * c[0] + m[1] * c[1] + m[2] * c[2];
             let g = m[3] * c[0] + m[4] * c[1] + m[5] * c[2];
             let b = m[6] * c[0] + m[7] * c[1] + m[8] * c[2];
@@ -417,15 +481,154 @@ fn estimate_white(
             total += 1;
         }
     }
-    let above = total / 200;
-    let mut acc = 0u32;
+    if total == 0 {
+        return (1.0, 1.0);
+    }
+
+    let above_p995 = total / 200;
+    let mut acc_hi = 0u32;
+    let mut p995_peak = 1.0f32;
     for i in (0..BINS).rev() {
-        acc += hist[i];
-        if acc > above {
-            return ((i + 1) as f32 / BINS as f32 * MAX_WHITE).clamp(1.0, MAX_WHITE);
+        acc_hi += hist[i];
+        if acc_hi > above_p995 {
+            p995_peak = ((i + 1) as f32 / BINS as f32 * MAX_WHITE).clamp(0.0, MAX_WHITE);
+            break;
         }
     }
-    1.0
+
+    let target_p50 = total / 2;
+    let mut acc_lo = 0u32;
+    let mut p50_peak = 0.0f32;
+    for (i, &cnt) in hist.iter().enumerate() {
+        acc_lo += cnt;
+        if acc_lo >= target_p50 {
+            p50_peak = ((i as f32 + 0.5) / BINS as f32 * MAX_WHITE).clamp(0.0, MAX_WHITE);
+            break;
+        }
+    }
+
+    let white = p995_peak.clamp(1.0, MAX_WHITE);
+    let white_boost = if p995_peak > p50_peak * 1.8 && p995_peak >= 0.42 && p995_peak < 0.90 {
+        (0.90 / p995_peak).clamp(1.0, 1.75)
+    } else {
+        1.0
+    };
+    (white, white_boost)
+}
+
+/// 2D edge-aware bilateral local tone map for high-dynamic-range backlit and harsh-sun scenes.
+struct LocalToneMap {
+    gw: usize,
+    gh: usize,
+    grid: Vec<f32>,
+    dr_weight: f32,
+}
+
+impl LocalToneMap {
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        green: &[f32],
+        w: usize,
+        h: usize,
+        scale: f32,
+        flare: f32,
+        inv_flare_span: f32,
+        s10_post: f32,
+        s94_post: f32,
+    ) -> Option<Self> {
+        let dr_weight = smoothstep(0.36, 0.68, s94_post - s10_post);
+        if dr_weight <= 1e-3 || w < 16 || h < 16 {
+            return None;
+        }
+        let gw = w.clamp(8, 64);
+        let gh = ((h * gw) / w).clamp(8, 64);
+        let mut grid = vec![0.0f32; gw * gh];
+        let mut counts = vec![0u32; gw * gh];
+
+        for y in 0..h {
+            let gy = (y * gh / h).min(gh - 1);
+            let row = y * w;
+            for x in 0..w {
+                let gx = (x * gw / w).min(gw - 1);
+                let gidx = gy * gw + gx;
+                let v = ((green[row + x] * scale - flare) * inv_flare_span).clamp(0.0, 1.0);
+                grid[gidx] += srgb_oetf(v);
+                counts[gidx] += 1;
+            }
+        }
+        for i in 0..(gw * gh) {
+            if counts[i] > 0 {
+                grid[i] /= counts[i] as f32;
+            }
+        }
+
+        // Two passes of 3x3 bilateral smoothing on the coarse grid (prevents cross-edge halos)
+        const SIGMA_R_SQ_2: f32 = 2.0 * 0.16 * 0.16;
+        const KERNEL: [f32; 9] = [1.0, 2.0, 1.0, 2.0, 4.0, 2.0, 1.0, 2.0, 1.0];
+        let mut next = vec![0.0f32; gw * gh];
+        for _ in 0..2 {
+            for gy in 0..gh {
+                for gx in 0..gw {
+                    let center = grid[gy * gw + gx];
+                    let mut sum = 0.0f32;
+                    let mut wsum = 0.0f32;
+                    for dy in -1isize..=1 {
+                        let ny = (gy as isize + dy).clamp(0, (gh - 1) as isize) as usize;
+                        for dx in -1isize..=1 {
+                            let nx = (gx as isize + dx).clamp(0, (gw - 1) as isize) as usize;
+                            let val = grid[ny * gw + nx];
+                            let d = val - center;
+                            let spatial = KERNEL[((dy + 1) * 3 + (dx + 1)) as usize];
+                            let wt = spatial * (-(d * d) / SIGMA_R_SQ_2).exp();
+                            sum += val * wt;
+                            wsum += wt;
+                        }
+                    }
+                    next[gy * gw + gx] = sum / wsum.max(1e-6);
+                }
+            }
+            std::mem::swap(&mut grid, &mut next);
+        }
+
+        Some(LocalToneMap {
+            gw,
+            gh,
+            grid,
+            dr_weight,
+        })
+    }
+
+    #[inline]
+    fn gain_at(&self, u: f32, v: f32, pixel_lin_luma: f32) -> f32 {
+        let fx = (u * self.gw as f32 - 0.5).clamp(0.0, (self.gw - 1) as f32);
+        let fy = (v * self.gh as f32 - 0.5).clamp(0.0, (self.gh - 1) as f32);
+        let x0 = fx as usize;
+        let y0 = fy as usize;
+        let x1 = (x0 + 1).min(self.gw - 1);
+        let y1 = (y0 + 1).min(self.gh - 1);
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+
+        let g00 = self.grid[y0 * self.gw + x0];
+        let g10 = self.grid[y0 * self.gw + x1];
+        let g01 = self.grid[y1 * self.gw + x0];
+        let g11 = self.grid[y1 * self.gw + x1];
+        let top = g00 + (g10 - g00) * tx;
+        let bot = g01 + (g11 - g01) * tx;
+        let g_s = top + (bot - top) * ty;
+
+        let p_s = srgb_oetf(pixel_lin_luma.clamp(0.0, 1.0));
+        let edge_t = smoothstep(0.10, 0.26, (p_s - g_s).abs());
+        let local_s = g_s + (p_s - g_s) * edge_t;
+
+        let w_sh = smoothstep(0.04, 0.13, local_s) * (1.0 - smoothstep(0.28, 0.50, local_s));
+        let lift = 1.0 + 0.38 * self.dr_weight * w_sh;
+
+        let w_hl = smoothstep(0.64, 0.90, local_s);
+        let pull = 1.0 - 0.12 * self.dr_weight * w_hl;
+
+        lift * pull
+    }
 }
 
 /// Shadow luma above this is never denoised.
@@ -557,16 +760,18 @@ fn denoise_shadow_luma(
     sum / weights
 }
 
-/// Core 16-bit FP16 Bayer RAW -> minimal natural RGBA_8888 renderer (v0.3.0).
+/// Core 16-bit FP16 Bayer RAW -> natural RGBA_8888 renderer (v0.5.0).
 ///
 /// Pipeline:
 /// 1. FP16 -> f32 + lens-shading gain map + white-balance normalization
-/// 2. Backlit-aware exposure gain (1.0..=1.9x) and scene white point
+/// 2. Backlit-aware exposure gain (1.0..=2.15x), scene white point / under-white normalization,
+///    and adaptive flare black-point estimate
 /// 3. Hamilton-Adams 2-pass directional Bayer demosaic (clean fine edges, minimal moire)
-/// 4. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices
-/// 5. Clipped highlight white recovery + hue-preserving peak-channel shoulder
-/// 6. Zero-anchored backlit-friendly tone curve + shadow-aware luma micro-sharpening
-/// 7. Shadow-only chroma smoothing and noise-adaptive luma denoise
+/// 4. Edge-aware 2D bilateral local tone map for high-DR backlit and harsh-sun scenes
+/// 5. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices + soft gamut toe
+/// 6. Physical sensor-clip white recovery + hue-preserving peak-channel shoulder (KNEE 0.62)
+/// 7. 75% luma-preserving tone curve + magenta-calming skin harmony + blue/purple shadow suppression
+/// 8. Shadow-aware luma micro-sharpening, shadow chroma smoothing, and noise-adaptive luma denoise
 #[allow(clippy::too_many_arguments)]
 pub fn render_fp16_bayer(
     raw_f16: &[u16],
@@ -621,7 +826,8 @@ pub fn render_fp16_bayer(
         }
     }
 
-    let gain = estimate_exposure_gain(&bayer, width, height, cfa);
+    let stats = estimate_exposure_stats(&bayer, width, height, cfa);
+    let gain = stats.gain;
     let green = demosaic_green_directional(&bayer, width, height, cfa);
 
     let cam_to_display = [
@@ -629,40 +835,107 @@ pub fn render_fp16_bayer(
         ccm[3] * wp[0], ccm[4] * wp[1], ccm[5] * wp[2],
         ccm[6] * wp[0], ccm[7] * wp[1], ccm[8] * wp[2],
     ];
-    let white = estimate_white(&bayer, &green, width, height, cfa, &cam_to_display, gain);
+    let (white, white_boost) =
+        estimate_white(&bayer, &green, width, height, cfa, &cam_to_display, gain);
+    let total_gain = gain * white_boost;
+
+    let lin005 = srgb_eotf(stats.s005) * total_gain;
+    let lin10 = srgb_eotf(stats.s10) * total_gain;
+    let lin94_post = stats.lin94 * total_gain;
+    let flare = if lin94_post - lin005 > 0.10 {
+        (lin005 * 0.74).clamp(0.0015, 0.024)
+    } else {
+        0.0015
+    };
+    let inv_flare_span = 1.0 / (1.0 - flare).max(0.5);
+
+    let s10_post = srgb_oetf(((lin10 - flare) * inv_flare_span).clamp(0.0, 1.0));
+    let s94_post = srgb_oetf(((lin94_post - flare) * inv_flare_span).clamp(0.0, 1.0));
+    let local_tone = LocalToneMap::build(
+        &green,
+        width,
+        height,
+        total_gain,
+        flare,
+        inv_flare_span,
+        s10_post,
+        s94_post,
+    );
 
     let mut srgb_buf = vec![0.0f32; pixel_count * 3];
     let mut luma_buf = vec![0.0f32; pixel_count];
 
-    const SAT_BOOST: f32 = 1.15;
+    const SAT_BOOST: f32 = 1.06;
 
     for y in 0..height {
+        let v = y as f32 * inv_h;
         for x in 0..width {
+            let u = x as f32 * inv_w;
             let ch = cfa_channel(cfa, x, y);
             let wb_rgb = demosaic_chroma_at(&bayer, &green, width, height, x, y, ch);
 
-            let wb_max = wb_rgb[0].max(wb_rgb[1]).max(wb_rgb[2]);
-            let wb_min = wb_rgb[0].min(wb_rgb[1]).min(wb_rgb[2]);
+            let lsc = if let Some((gm, mw, mh)) = gain_map {
+                (0.25
+                    * (sample_gain(gm, mw, mh, u, v, 0)
+                        + sample_gain(gm, mw, mh, u, v, 1)
+                        + sample_gain(gm, mw, mh, u, v, 2)
+                        + sample_gain(gm, mw, mh, u, v, 3)))
+                .max(1.0)
+            } else {
+                1.0
+            };
+            let raw_r = wb_rgb[0] * wp[0] / lsc;
+            let raw_g = wb_rgb[1] * wp[1] / lsc;
+            let raw_b = wb_rgb[2] * wp[2] / lsc;
+            let raw_min = raw_r.min(raw_g).min(raw_b);
+            let raw_max = raw_r.max(raw_g).max(raw_b);
+            let sensor_clip_t = if raw_max > 0.94 {
+                smoothstep(0.86, 0.97, raw_min)
+            } else {
+                0.0
+            };
 
-            let cr = wb_rgb[0] * wp[0] * gain;
-            let cg = wb_rgb[1] * wp[1] * gain;
-            let cb = wb_rgb[2] * wp[2] * gain;
+            let cr = wb_rgb[0] * wp[0] * total_gain;
+            let cg = wb_rgb[1] * wp[1] * total_gain;
+            let cb = wb_rgb[2] * wp[2] * total_gain;
 
-            let mut r = (ccm[0] * cr + ccm[1] * cg + ccm[2] * cb).max(0.0);
-            let mut g = (ccm[3] * cr + ccm[4] * cg + ccm[5] * cb).max(0.0);
-            let mut b = (ccm[6] * cr + ccm[7] * cg + ccm[8] * cb).max(0.0);
+            // Soft linear gamut compression for negative out-of-gamut channels (e.g. vivid orange B < 0)
+            let r_raw = ccm[0] * cr + ccm[1] * cg + ccm[2] * cb;
+            let g_raw = ccm[3] * cr + ccm[4] * cg + ccm[5] * cb;
+            let b_raw = ccm[6] * cr + ccm[7] * cg + ccm[8] * cb;
+            let y_raw = (0.2126 * r_raw + 0.7152 * g_raw + 0.0722 * b_raw).max(0.0);
+            let min_raw = r_raw.min(g_raw).min(b_raw);
+            let (mut r, mut g, mut b) = if min_raw < 0.0 && y_raw > 1e-5 {
+                let k = (y_raw * 0.96) / (y_raw - min_raw);
+                (
+                    (y_raw + (r_raw - y_raw) * k).max(0.0),
+                    (y_raw + (g_raw - y_raw) * k).max(0.0),
+                    (y_raw + (b_raw - y_raw) * k).max(0.0),
+                )
+            } else {
+                (r_raw.max(0.0), g_raw.max(0.0), b_raw.max(0.0))
+            };
 
-            let lin_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let pre_flare_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            // Remove adaptive flare pedestal before local tone so deep blacks stay anchored at 0
+            r = ((r - flare) * inv_flare_span).max(0.0);
+            g = ((g - flare) * inv_flare_span).max(0.0);
+            b = ((b - flare) * inv_flare_span).max(0.0);
+
+            let mut lin_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if let Some(ltm) = &local_tone {
+                let lg = ltm.gain_at(u, v, lin_luma);
+                r *= lg;
+                g *= lg;
+                b *= lg;
+                lin_luma *= lg;
+            }
+
             // Sensor level, before the gain: a brighter exposure must not bleach unclipped colors
-            let sensor_luma = lin_luma / gain;
-            if sensor_luma > 1.35 || (wb_min > 0.88 && wb_max > 1.05) {
+            let sensor_luma = pre_flare_luma / total_gain.max(1e-4);
+            if sensor_luma > 1.35 || sensor_clip_t > 0.0 {
                 let luma_desat = ((sensor_luma - 1.35) / 0.85).clamp(0.0, 1.0);
-                let clip_desat = if wb_min > 0.88 && wb_max > 1.05 {
-                    ((wb_min - 0.88) / 0.25).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let t = luma_desat.max(clip_desat);
+                let t = luma_desat.max(sensor_clip_t);
                 let w = lin_luma;
                 r += (w - r) * t;
                 g += (w - g) * t;
@@ -670,7 +943,7 @@ pub fn render_fp16_bayer(
             }
 
             let max_c = r.max(g).max(b);
-            if max_c > 0.46 {
+            if max_c > 0.62 {
                 let mapped = highlight_shoulder(max_c, white);
                 let scale = mapped / max_c;
                 r *= scale;
@@ -678,11 +951,16 @@ pub fn render_fp16_bayer(
                 b *= scale;
             }
 
-            // Subtle linear black-point trim to remove faint shadow haze without crushing detail
-            const BLACK_TRIM: f32 = 0.0015;
-            let er = srgb_oetf((r - BLACK_TRIM).max(0.0));
-            let eg = srgb_oetf((g - BLACK_TRIM).max(0.0));
-            let eb = srgb_oetf((b - BLACK_TRIM).max(0.0));
+            // Physically clipped windows/sun reach clean white instead of stopping at grey
+            if sensor_clip_t > 0.0 {
+                r += (1.0 - r) * sensor_clip_t;
+                g += (1.0 - g) * sensor_clip_t;
+                b += (1.0 - b) * sensor_clip_t;
+            }
+
+            let er = srgb_oetf(r);
+            let eg = srgb_oetf(g);
+            let eb = srgb_oetf(b);
 
             let (mut sr, mut sg, mut sb) = apply_tone_luma_preserving(er, eg, eb);
             let (hr, hg, hb) = skin_harmony_srgb(sr, sg, sb);
@@ -690,17 +968,29 @@ pub fn render_fp16_bayer(
             sg = hg;
             sb = hb;
 
-            let y_srgb = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-            // Suppress deep-shadow sensor chroma & purple/magenta corner cast (R > G && B > G)
-            if y_srgb < 0.22 && sr > sg && sb > sg {
-                let w_purp = (1.0 - smoothstep(0.05, 0.22, y_srgb)) * 0.72;
-                let excess = sr.min(sb) - sg;
-                sr = (sr - excess * w_purp).max(0.0);
-                sb = (sb - excess * w_purp).max(0.0);
+            let y_srgb = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+            // Suppress deep-shadow purple/magenta (R > G && B > G) and cold blue cloth cast (B > G)
+            if y_srgb < 0.29 {
+                if sr > sg && sb > sg {
+                    let w_purp = (1.0 - smoothstep(0.12, 0.28, y_srgb)) * 0.82;
+                    let excess = sr.min(sb) - sg;
+                    sr = (sr - excess * w_purp).max(0.0);
+                    sb = (sb - excess * w_purp).max(0.0);
+                } else if sb > sg {
+                    let chroma_s = sr.max(sg).max(sb) - sr.min(sg).min(sb);
+                    let w_blue = (1.0 - smoothstep(0.14, 0.29, y_srgb))
+                        * (1.0 - smoothstep(0.12, 0.24, chroma_s))
+                        * 0.85;
+                    let excess = sb - sg;
+                    sb = (sb - excess * w_blue).max(0.0);
+                }
             }
-            let y_adj = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-            let shadow_chroma = smoothstep(0.015, 0.14, y_adj).max(0.32);
-            let eff_sat = shadow_chroma * (1.0 + (SAT_BOOST - 1.0) * smoothstep(0.05, 0.22, y_adj));
+            let y_adj = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+            let shadow_chroma = 0.28 + 0.72 * smoothstep(0.03, 0.26, y_adj);
+            let headroom = 1.0 - smoothstep(0.82, 0.98, sr.max(sg).max(sb));
+            let footroom = smoothstep(0.0, 0.06, sr.min(sg).min(sb));
+            let boost = 1.0 + (SAT_BOOST - 1.0) * smoothstep(0.14, 0.34, y_adj) * headroom * footroom;
+            let eff_sat = shadow_chroma * boost;
             sr = (y_adj + (sr - y_adj) * eff_sat).clamp(0.0, 1.0);
             sg = (y_adj + (sg - y_adj) * eff_sat).clamp(0.0, 1.0);
             sb = (y_adj + (sb - y_adj) * eff_sat).clamp(0.0, 1.0);
@@ -1081,5 +1371,177 @@ mod tests {
             );
             assert_eq!(code, -1);
         }
+    }
+
+    #[test]
+    fn underexposed_burst_white_wall_reaches_white() {
+        // 60% dark jacket (0.025), 15% mid-skin (0.14), 25% underexposed white wall (0.28)
+        let (w, h) = (64usize, 64usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let y = i / w;
+                let v = if y < 38 {
+                    0.025
+                } else if y < 48 {
+                    0.14
+                } else {
+                    0.28
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(&raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, &mut out)
+            .unwrap();
+        let wall = out[(56 * w + 32) * 4];
+        assert!(wall >= 236 && wall <= 253, "underexposed white wall was {wall}");
+    }
+
+    #[test]
+    fn physically_clipped_window_reaches_pure_white() {
+        // Corner-boosted gain_map pushes scene white above 1.5 while a central window patch
+        // is physically saturated at raw 0.98 across all CFA sites.
+        let (w, h) = (64usize, 64usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let in_window = (22..42).contains(&x) && (22..42).contains(&y);
+                f32_to_f16_simple(if in_window { 0.98 } else { 0.16 })
+            })
+            .collect();
+        // 3x3 gain map: 2.2 in corners/edges, 1.0 in center
+        let gain_map: Vec<f32> = [
+            2.2f32, 2.2, 2.2,
+            2.2, 1.0, 2.2,
+            2.2, 2.2, 2.2,
+        ]
+        .iter()
+        .flat_map(|&g| [g, g, g, g])
+        .collect();
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(
+            &raw,
+            w,
+            h,
+            0,
+            0,
+            false,
+            [1.0; 3],
+            Some((&gain_map, 3, 3)),
+            identity,
+            identity,
+            &mut out,
+        )
+        .unwrap();
+        let idx = (32 * w + 32) * 4;
+        let (r, g, b) = (out[idx], out[idx + 1], out[idx + 2]);
+        assert!(r >= 248 && g >= 248 && b >= 248, "clipped window was ({r}, {g}, {b})");
+    }
+
+    #[test]
+    fn veiling_flare_pedestal_keeps_blacks_deep() {
+        // Top half bright (0.55), bottom half dark with veiling-glare flare pedestal (0.014)
+        let (w, h) = (64usize, 64usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| f32_to_f16_simple(if i / w < 32 { 0.55 } else { 0.014 }))
+            .collect();
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(&raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, &mut out)
+            .unwrap();
+        let dark = out[(48 * w + 32) * 4];
+        assert!(dark < 22, "flared black rendered milky grey: {dark}");
+    }
+
+    #[test]
+    fn blue_shadow_cast_on_black_cloth_is_neutralized() {
+        // Top half neutral mid-bright (0.45), bottom half dark cloth with cold blue cast
+        let (w, h) = (32usize, 32usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                if y < 16 {
+                    f32_to_f16_simple(0.45)
+                } else {
+                    let v = match cfa_channel(0, x, y) {
+                        0 => 0.016,
+                        1 | 2 => 0.019,
+                        _ => 0.029,
+                    };
+                    f32_to_f16_simple(v)
+                }
+            })
+            .collect();
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(&raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, &mut out)
+            .unwrap();
+        let idx = (24 * w + 16) * 4;
+        let (r, g, b) = (out[idx], out[idx + 1], out[idx + 2]);
+        let y = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+        assert!(y < 55.0, "expected dark cloth, got y={y} ({r}, {g}, {b})");
+        assert!((b as i32 - g as i32) <= 5, "blue shadow cast remained: ({r}, {g}, {b})");
+    }
+
+    #[test]
+    fn skin_tone_calms_magenta_and_avoids_red_clipping() {
+        let (in_r, in_g, in_b) = (0.55f32, 0.42f32, 0.43f32);
+        let in_sat = (in_r - in_g.min(in_b)) / in_r;
+        let (nr, ng, nb) = skin_harmony_srgb(in_r, in_g, in_b);
+        let out_sat = (nr - ng.min(nb)) / nr;
+        assert!(ng >= nb, "magenta skin cast remained: ({nr:.4}, {ng:.4}, {nb:.4})");
+        assert!(
+            out_sat <= in_sat,
+            "skin redness increased: sat {in_sat:.4} -> {out_sat:.4}"
+        );
+
+        let (hr, hg, hb) = (0.86f32, 0.62f32, 0.54f32);
+        let (tr, tg, _tb) = apply_tone_luma_preserving(hr, hg, hb);
+        assert!(tr < 0.96, "hot sunlit skin red clipped: {tr:.4}");
+        assert!(
+            tr / tg <= hr / hg + 0.02,
+            "tone shifted skin red hotter: {:.4} -> {:.4}",
+            hr / hg,
+            tr / tg
+        );
+    }
+
+    #[test]
+    fn high_dr_local_tone_lifts_shaded_region_without_edge_halo() {
+        // High-DR scene: top 31 rows bright sky (0.92), bottom-left dark (0.03),
+        // bottom-right shaded foreground face patch (0.075), thin 0.004 border to keep flare low.
+        let (w, h) = (64usize, 64usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let v = if y < 31 {
+                    0.92
+                } else if x < 4 {
+                    0.004
+                } else if x < 32 {
+                    0.03
+                } else {
+                    0.075
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(&raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, &mut out)
+            .unwrap();
+        let shaded = out[(48 * w + 48) * 4];
+        let edge_dark = out[(34 * w + 16) * 4];
+        let interior_dark = out[(56 * w + 16) * 4];
+        assert!(shaded >= 84, "shaded face patch was not lifted enough: {shaded}");
+        assert!(
+            (edge_dark as i32 - interior_dark as i32).abs() <= 4,
+            "local tone halo at sharp boundary: edge={edge_dark}, interior={interior_dark}"
+        );
     }
 }

@@ -259,6 +259,16 @@ public final class PhotonEngine {
         Path dest = Paths.get(baseFile.toAbsolutePath() + ".jpg");
         Bitmap bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
         try {
+            Bitmap viewfinder = viewfinderOfShot;
+            if (viewfinder != null) {
+                try {
+                    rgba.rewind();
+                    colourReport = ViewfinderColour.match(rgba, outW, outH, viewfinder);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "Rust photo kept its own colour", e);
+                    colourReport = "failed: " + e;
+                }
+            }
             rgba.rewind();
             bitmap.copyPixelsFromBuffer(rgba);
             try (FileOutputStream fos = new FileOutputStream(dest.toFile())) {
@@ -689,14 +699,14 @@ public final class PhotonEngine {
                 look = VcamPlus.writeLook(context, front, lift, !burst.samTone);
             }
             VcamPlus.select(context, look);
-            viewfinderOfShot = (burst.vcamPlus && !burst.rustRender) ? burst.viewfinder : null;
+            viewfinderOfShot = (burst.vcamPlus || burst.rustRender) ? burst.viewfinder : null;
             colourReport = null;
             toneReport = null;
             renderReport = null;
             double prevShadows = settings.shadows;
             applyLowHdrTunables(burst.lowHdr, settings);
             rustRenderOfShot = burst.rustRender;
-            SamsungColour.begin(burst.vcamPlus, burst.result, burst.developed);
+            SamsungColour.begin(burst.vcamPlus || burst.rustRender, burst.result, burst.developed);
             toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
             Integer iso = burst.result != null
                     ? burst.result.get(CaptureResult.SENSOR_SENSITIVITY) : null;

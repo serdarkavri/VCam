@@ -257,7 +257,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
 
         // The preview freezes on this frame while the burst has the camera
         activity.updateLastFrame()
-        if (shot.vcamPlus) shot.viewfinder = activity.lastFrame
+        if (shot.vcamPlus || shot.rustRender) shot.viewfinder = activity.lastFrame
         if (shot.session != null) {
             // The viewfinder streams on through the burst
             shoot(shot)

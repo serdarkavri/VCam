@@ -2,6 +2,16 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.7
+
+Rust RAW render motoru v0.5.0: beyaz noktası çökmesi, sütlü siyah/mavi gölge kayması, pembe/macenta cilt ve kırmızı kanal kırpılması, turuncu yelekte negatif kanal kesilmesi ve yüksek dinamik aralıklı yerel ton eksikliği giderildi. S25 Ultra cihaz doğrulaması bekliyor.
+
+- **Beyaz noktası & kırpılmış pencere (`estimate_white`, `highlight_shoulder`, `sensor_clip_t`):** `MAX_GAIN = 2.15`, `TARGET_LIN = 0.25`, `HIGHLIGHT_TARGET = 0.98`; örnekleme merkez %85 alanına alındı (`MAX_WHITE = 1.65`, `KNEE = 0.62`). Düşük pozlanmış beyaz duvarlar `white_boost` (`1.0–1.75x`) ile gri yerine temiz beyaza taşınır. Sensörde fiziksel olarak doymuş pencere/güneş pikselleri (`raw_max > 0.94`, `raw_min`) omuz eğrisinden sonra beyaza çekilir.
+- **Siyah noktası & gölge renk baskılama (`srgb_eotf`, `flare`):** Uyarlamalı parlama/sis tabanı kesintisi (`lin005 * 0.74`, en çok `0.024`) `LocalToneMap` öncesinde uygulanır; kontrast kontrolü `lin94_post - lin005 > 0.10` olduğu için koyu alanın yarısından fazlası siyah olan sahnelerde de çalışır. Gölgede mor (`R > G && B > G`) yanında soğuk mavi kumaş kayması (`B > G`, mutlak kroma `chroma_s` korumalı) bastırılır.
+- **Ton, cilt ve gamut koruması (`apply_tone_luma_preserving`, `skin_harmony_srgb`):** Gerçek %75 parlaklık korumalı ton eğrisi (`mids = 0.18`, `s = 0.22`) ve tepe kanal yumuşak sıkıştırması uygulandı. `ProPhoto -> sRGB` sonrası negatif kanallara yumuşak gamut sıkıştırma eklendi. Cilt uyumu pembe/macenta tonları sıcak şeftaliye çeker ve kızarıklığı `-8%..-22%` yumuşatır; `SAT_BOOST = 1.06` parlak/dip koruma kapılıdır.
+- **Yerel ton eşleme (`LocalToneMap`):** Ters ışık ve sert güneş sahneleri için 2 geçişli kenar korumalı bilateral ızgara eklendi; gölgedeki yüzler hare oluşturmadan aydınlatılır.
+- **Renk eşleme (`NightCapturer.kt`, `PhotonEngine.java`):** `rustRender` yolunda `SamsungColour.begin` ve `ViewfinderColour.match` etkinleştirildi (`VcamPlus` kapalı olsa bile).
+
 ## v1.36.6
 
 Rust RAW render motoru v0.4.0: soluk, gri örtülü görünüm giderildi; ışık ve renkler stok kameraya yaklaştırıldı (kıyas: 244901 / stok 244900).
