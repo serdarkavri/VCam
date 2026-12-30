@@ -178,6 +178,8 @@ public final class PhotonEngine {
     private static volatile String toneReport;
     // Whether the active shot renders 16-bit RAW via RustRenderer. PROCESSING_LOCK only.
     private static boolean rustRenderOfShot;
+    // Active burst style (PHOTO matches VF tone+colour; NIGHT matches VF colour only). PROCESSING_LOCK only.
+    private static Style styleOfShot;
     // What RustRenderer did to the last photo, or null
     private static volatile String renderReport;
 
@@ -204,6 +206,95 @@ public final class PhotonEngine {
     /** Version string of the bundled Rust RAW renderer. */
     public static String rustVersion() {
         return RustRenderer.version();
+    }
+
+    private static byte[] extractViewfinderRgba(Bitmap viewfinder, int[] outDims) {
+        if (viewfinder == null || outDims == null || outDims.length < 2) return null;
+        Bitmap copy = null;
+        Bitmap shown = viewfinder;
+        try {
+            if (viewfinder.getConfig() == Bitmap.Config.HARDWARE) {
+                copy = viewfinder.copy(Bitmap.Config.ARGB_8888, false);
+                if (copy == null) return null;
+                shown = copy;
+            }
+            int fullW = shown.getWidth();
+            int fullH = shown.getHeight();
+            if (fullW < 16 || fullH < 16) return null;
+            int[] pixels = new int[fullW * fullH];
+            shown.getPixels(pixels, 0, fullW, 0, 0, fullW, fullH);
+
+            int top = 0;
+            while (top < fullH && emptyLine(pixels, top * fullW, 1, fullW)) top++;
+            int bottom = fullH;
+            while (bottom > top && emptyLine(pixels, (bottom - 1) * fullW, 1, fullW)) bottom--;
+            int left = 0;
+            while (left < fullW && emptyLine(pixels, top * fullW + left, fullW, bottom - top)) left++;
+            int right = fullW;
+            while (right > left && emptyLine(pixels, top * fullW + right - 1, fullW, bottom - top)) right--;
+
+            int shownW = right - left;
+            int shownH = bottom - top;
+            if (shownW < 16 || shownH < 16) return null;
+
+            int longSide = Math.min(256, Math.max(shownW, shownH));
+            int vfW;
+            int vfH;
+            if (shownW >= shownH) {
+                vfW = longSide;
+                vfH = Math.max(16, Math.round((float) longSide * shownH / shownW));
+            } else {
+                vfH = longSide;
+                vfW = Math.max(16, Math.round((float) longSide * shownW / shownH));
+            }
+
+            byte[] rgba = new byte[vfW * vfH * 4];
+            for (int dy = 0; dy < vfH; dy++) {
+                int y0 = top + dy * shownH / vfH;
+                int y1 = Math.min(bottom, Math.max(y0 + 1, top + (dy + 1) * shownH / vfH));
+                int stepY = Math.max(1, (y1 - y0) / 4);
+                for (int dx = 0; dx < vfW; dx++) {
+                    int x0 = left + dx * shownW / vfW;
+                    int x1 = Math.min(right, Math.max(x0 + 1, left + (dx + 1) * shownW / vfW));
+                    int stepX = Math.max(1, (x1 - x0) / 4);
+                    int sr = 0;
+                    int sg = 0;
+                    int sb = 0;
+                    int cnt = 0;
+                    for (int y = y0; y < y1; y += stepY) {
+                        int rowOff = y * fullW;
+                        for (int x = x0; x < x1; x += stepX) {
+                            int p = pixels[rowOff + x];
+                            sr += (p >>> 16) & 255;
+                            sg += (p >>> 8) & 255;
+                            sb += p & 255;
+                            cnt++;
+                        }
+                    }
+                    int out = (dy * vfW + dx) * 4;
+                    rgba[out] = (byte) ((sr + cnt / 2) / cnt);
+                    rgba[out + 1] = (byte) ((sg + cnt / 2) / cnt);
+                    rgba[out + 2] = (byte) ((sb + cnt / 2) / cnt);
+                    rgba[out + 3] = (byte) 255;
+                }
+            }
+            outDims[0] = vfW;
+            outDims[1] = vfH;
+            return rgba;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Unable to read viewfinder bitmap for Rust render", e);
+            return null;
+        } finally {
+            if (copy != null) copy.recycle();
+        }
+    }
+
+    private static boolean emptyLine(int[] pixels, int first, int stride, int length) {
+        for (int i = 0; i < length; i += 4) {
+            int p = pixels[first + i * stride];
+            if ((p >>> 24) != 0 && (p & 0xFFFFFF) != 0) return false;
+        }
+        return true;
     }
 
     /**
@@ -242,14 +333,23 @@ public final class PhotonEngine {
         int mapW = params.mapSize != null ? params.mapSize.x : 0;
         int mapH = params.mapSize != null ? params.mapSize.y : 0;
 
+        int[] vfDims = new int[2];
+        byte[] vfRgba = extractViewfinderRgba(viewfinderOfShot, vfDims);
+        boolean vfMatchTone = (styleOfShot != Style.NIGHT);
+        String[] vfReport = new String[1];
+
         long startMs = System.currentTimeMillis();
         ByteBuffer rgba = ByteBuffer.allocateDirect(width * height * 4);
-        int rc = RustRenderer.renderFp16Bayer(
+        int rc = RustRenderer.renderFp16BayerWithViewfinder(
                 rawF16, width, height, params.cfaPattern, params.cameraRotation, params.mirror,
-                whitePoint, gainMap, mapW, mapH, sensorToProPhoto, displayMatrix, rgba);
+                whitePoint, gainMap, mapW, mapH, sensorToProPhoto, displayMatrix,
+                vfRgba, vfDims[0], vfDims[1], vfMatchTone, rgba, vfReport);
         if (rc != 0) {
             Log.w(TAG, "RustRenderer failed (rc=" + rc + "), falling back to Photon PostPipeline");
             return false;
+        }
+        if (vfReport[0] != null && !vfReport[0].isEmpty()) {
+            colourReport = vfReport[0];
         }
 
         int rot = ((params.cameraRotation % 360) + 360) % 360;
@@ -259,16 +359,6 @@ public final class PhotonEngine {
         Path dest = Paths.get(baseFile.toAbsolutePath() + ".jpg");
         Bitmap bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
         try {
-            Bitmap viewfinder = viewfinderOfShot;
-            if (viewfinder != null) {
-                try {
-                    rgba.rewind();
-                    colourReport = ViewfinderColour.match(rgba, outW, outH, viewfinder, 0.16);
-                } catch (RuntimeException e) {
-                    Log.w(TAG, "Rust photo kept its own colour", e);
-                    colourReport = "failed: " + e;
-                }
-            }
             rgba.rewind();
             bitmap.copyPixelsFromBuffer(rgba);
             try (FileOutputStream fos = new FileOutputStream(dest.toFile())) {
@@ -706,6 +796,7 @@ public final class PhotonEngine {
             double prevShadows = settings.shadows;
             applyLowHdrTunables(burst.lowHdr, settings);
             rustRenderOfShot = burst.rustRender;
+            styleOfShot = burst.style;
             SamsungColour.begin(burst.vcamPlus || burst.rustRender, burst.result, burst.developed);
             toneOfShot = burst.samTone ? SamTone.forSide(front) : null;
             Integer iso = burst.result != null
@@ -728,6 +819,7 @@ public final class PhotonEngine {
             } finally {
                 settings.shadows = prevShadows;
                 rustRenderOfShot = false;
+                styleOfShot = null;
                 viewfinderOfShot = null;
                 toneOfShot = null;
                 isoOfShot = 0;

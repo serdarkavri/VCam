@@ -32,7 +32,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 
 ## Faz 4: Görüntü işleme
 - [~] 4.1 RAW/DNG çekim. v1.28.0: CAMERA modunda "RAW (DNG)" anahtarı, JPEG yanında DNG, cihaz testi bekliyor
-- [~] 4.2 Keskinleştirme, ton eğrisi, renk boru hattı (`:vcam-render` Rust RAW v0.5.1, v1.36.8: kırmızı gamut/gölge kapısı `max(R,G,B)`, yeşil öncelikli kırpılma rekonstrüksiyonu, `ViewfinderColour` beyaz koruma + `0.16` sınır, `-52°` soğuk cilt uyumu; S25 Ultra cihaz testi bekliyor)
+- [~] 4.2 Keskinleştirme, ton eğrisi, renk boru hattı (`:vcam-render` Rust RAW v0.6.0, v1.36.9: 16-bit vizör kılavuzlu uzamsal HDR + doğrusal `3x3` renk, `viewfinder.rs` bilateral kazanç haritası ve hareket ayıklama, `sensor_clip_t` `0.94+`, `Night` renk-only + `s50`/`p70_cap` yedek hat; S25 Ultra cihaz testi bekliyor)
 - [ ] 4.3 Varsayılanları gözden geçir (`selectHighestResolution`, `photoQuality`)
 
 ## Faz 5: Temizlik

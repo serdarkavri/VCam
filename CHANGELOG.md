@@ -2,6 +2,15 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.9
+
+Rust RAW render motoru v0.6.0: `v1.36.8` S25 Ultra testlerinde (`170044`, `170100`, `170234`) görülen patlamış beyaz gökyüzü, ezilmiş gölgeli bahçe ve siyah montlu selfiede aşırı pozlanan/kırmızı kırpılan yüz hataları, kör global yüzdelik yerine **16-bit vizör kılavuzlu uzamsal HDR ton + doğrusal renk mimarisi** ile giderildi. S25 Ultra cihaz doğrulaması bekliyor.
+
+- **Vizör kılavuzlu 16-bit uzamsal HDR ve doğrusal 3×3 renk (`vcam-render/rust/src/viewfinder.rs`, `PhotonEngine.java`, `RustRenderer.java`, `jni.cpp`):** Deklanşör anındaki canlı vizör karesi (uzun kenarı en çok 256 px, siyah kenarlıklar kırpılmış) doğrudan Rust 16-bit doğrusal RAW aşamasına aktarılır. `24`/`64` hücrelik 8 yönlü hizalama (kimlik ölçek/kayma öncelikli, simetri tie-breaker'lı), sağlam doğrusal beyaz dengesi + `3×3` renk matrisi (`MAX_MATRIX_CHANGE = 0.18`), hareketli dal/nesne ayıklamalı `64×48` RAW kenar kilitli joint-bilateral kazanç haritası ve `3×3` rasyonel bilateral piksel büyütme uygulanır. Vizör tonu aktifken `natural_tone_srgb`, `skin_harmony_srgb` ve `SAT_BOOST` atlanır; rapor EXIF `ViewfinderColour=` alanına yazılır.
+- **Kırpılmış vizör gökyüzünde 16-bit bulut kurtarma:** Vizörün `255` doyduğu parlak hücrelerde piksel başına düz eşleme yerine ortak sıkıştırma kazancı (`0.775 / raw_clip_peak`) kullanılır; 16-bit RAW bulut dokusu ve gradyanı korunur.
+- **Sahte `255` gökyüzü patlaması kaldırıldı (`sensor_clip_t`):** `v0.5.1`'deki `raw_max > 0.82` eşiği kırpılmamış bulut/duvarları omuz eğrisinden sonra zorla `255` yapıyordu. Tek kanal Bayer kırpılma rekonstrüksiyonu (`raw > 0.82`) korunurken son beyazlama eşiği gerçek fiziksel sensör doygunluğuna (`raw_max > 0.94 && wb_min > 0.94`) çekildi.
+- **Night modu ve eşleşmesiz yedek hat (`LocalToneMap`, `p70_cap`):** `Night` modunda (`match_tone = false`) yalnızca vizör beyaz dengesi/renk matrisi uygulanıp parlaklık açma yedek hatta bırakılır. Yedek hatta `s50 < 0.35` siyah giysi durumunda `p70_cap` aşırı pozlamayı sınırlar; `3×3` kenar korumalı `LocalToneMap` yüksek dinamik aralıklı gölgeleri `+1.45x` ek kazançla açarken parlak gökyüzünü `0.14` oranında geri çeker. Keskinleştirme geçişinde `max > 0.92` baskın kanal kırpılma koruması eklendi.
+
 ## v1.36.8
 
 Rust RAW render motoru v0.5.1: `v1.36.7` cihaz testlerinde (kıyas: stok/Camera `133804`) görülen kırmızı kararma/beneklenme, neon pembe patlamış alanlar, beyaz tavanın pembeleşmesi ve ters ışık mor cilt tonu giderildi. S25 Ultra cihaz doğrulaması bekliyor.

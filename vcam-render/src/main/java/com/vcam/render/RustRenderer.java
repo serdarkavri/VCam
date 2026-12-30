@@ -51,6 +51,42 @@ public final class RustRenderer {
                 sensorToProPhoto, displayMatrix, outRgba);
     }
 
+    /**
+     * Renders a normalized IEEE-754 FP16 Bayer RAW direct buffer into a rotated/mirrored
+     * RGBA_8888 direct buffer, optionally guided by a downsampled viewfinder RGBA reference.
+     *
+     * @param outReport optional 1-element array receiving the alignment/tone report
+     * @return 0 on success, negative error code otherwise
+     */
+    public static int renderFp16BayerWithViewfinder(
+            ByteBuffer rawF16,
+            int width,
+            int height,
+            int cfa,
+            int rotation,
+            boolean mirror,
+            float[] whitePoint,
+            float[] gainMap,
+            int mapW,
+            int mapH,
+            float[] sensorToProPhoto,
+            float[] displayMatrix,
+            byte[] vfRgba,
+            int vfWidth,
+            int vfHeight,
+            boolean vfMatchTone,
+            ByteBuffer outRgba,
+            String[] outReport) {
+        ensureLoaded();
+        if (!loaded) return -100;
+        return nativeRenderFp16BayerWithViewfinder(
+                rawF16, width, height, cfa, rotation, mirror,
+                whitePoint, gainMap, mapW, mapH,
+                sensorToProPhoto, displayMatrix,
+                vfRgba, vfWidth, vfHeight, vfMatchTone,
+                outRgba, outReport);
+    }
+
     private static void ensureLoaded() {
         if (loaded || loadFailed) return;
         synchronized (RustRenderer.class) {
@@ -80,4 +116,24 @@ public final class RustRenderer {
             float[] sensorToProPhoto,
             float[] displayMatrix,
             ByteBuffer outRgba);
+
+    private static native int nativeRenderFp16BayerWithViewfinder(
+            ByteBuffer rawF16,
+            int width,
+            int height,
+            int cfa,
+            int rotation,
+            boolean mirror,
+            float[] whitePoint,
+            float[] gainMap,
+            int mapW,
+            int mapH,
+            float[] sensorToProPhoto,
+            float[] displayMatrix,
+            byte[] vfRgba,
+            int vfWidth,
+            int vfHeight,
+            boolean vfMatchTone,
+            ByteBuffer outRgba,
+            String[] outReport);
 }

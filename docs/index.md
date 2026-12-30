@@ -7,7 +7,7 @@ Read this before searching. Names only, no line numbers. In the file lists, `A/`
 - `:app`: the camera app.
 - `:photon-core`: Java entry into Photon (`photon-core/src/main/java/com/vcam/photon/`) and the build of the Photon sources. `PatchPhotonSources` in `photon-core/build.gradle.kts` compiles a patched copy; the submodule itself is not edited.
 - `:npu-denoise`: `com.vcam.npu.NpuDenoiser` (NAFNet on the Hexagon NPU via LiteRT + QNN); app side `capturer/NpuJpeg.kt`, called from `ImageSaver.denoiseOnNpu`; toggle `CamConfig.npuDenoise`.
-- `:vcam-render`: `com.vcam.render.RustRenderer` + Rust RAW renderer (`vcam-render/rust/src/lib.rs`, `vcam-render/src/main/cpp/jni.cpp`). Processes Photon HDRX 16-bit FP16 Bayer output before JPEG encode; toggle `CamConfig.rustRender`.
+- `:vcam-render`: `com.vcam.render.RustRenderer` + Rust RAW renderer (`vcam-render/rust/src/lib.rs`, `vcam-render/rust/src/viewfinder.rs`, `vcam-render/src/main/cpp/jni.cpp`). Processes Photon HDRX 16-bit FP16 Bayer output (with optional viewfinder-guided spatial HDR tone and linear color) before JPEG encode; toggle `CamConfig.rustRender`.
 - `:photon-circularbar`: builds `photon/circularbarlib/`.
 - `photon/`: git submodule, PhotonCamera fork.
 - `app/src/main/java/androidxc/`: vendored `ExifInterface` and `Exif`. Avoid edits.
