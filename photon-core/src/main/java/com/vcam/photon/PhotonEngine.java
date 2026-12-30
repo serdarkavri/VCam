@@ -263,7 +263,7 @@ public final class PhotonEngine {
             if (viewfinder != null) {
                 try {
                     rgba.rewind();
-                    colourReport = ViewfinderColour.match(rgba, outW, outH, viewfinder);
+                    colourReport = ViewfinderColour.match(rgba, outW, outH, viewfinder, 0.16);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "Rust photo kept its own colour", e);
                     colourReport = "failed: " + e;

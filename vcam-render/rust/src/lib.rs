@@ -1,7 +1,7 @@
 use std::os::raw::c_char;
 use std::slice;
 
-const VERSION_CSTR: &[u8] = b"0.5.0\0";
+const VERSION_CSTR: &[u8] = b"0.5.1\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -301,14 +301,19 @@ fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
         return (r, g, b);
     }
     let h_deg = 60.0 * ((g - b) / delta); // -60..+60 in R-dominant sector
-    if h_deg < -28.0 || h_deg > 22.0 {
+    if h_deg < -52.0 || h_deg > 22.0 {
         return (r, g, b);
     }
 
-    let w_h = smoothstep(-28.0, -8.0, h_deg) * (1.0 - smoothstep(14.0, 22.0, h_deg));
+    let w_h = smoothstep(-52.0, -28.0, h_deg) * (1.0 - smoothstep(14.0, 22.0, h_deg));
     let w_s = smoothstep(0.06, 0.13, sat) * (1.0 - smoothstep(0.42, 0.56, sat));
     let w_l = smoothstep(0.18, 0.28, max_c) * (1.0 - smoothstep(0.90, 0.98, max_c));
-    let w = w_h * w_s * w_l;
+    let w_neg_sat = if h_deg < -18.0 {
+        1.0 - smoothstep(0.28, 0.42, sat)
+    } else {
+        1.0
+    };
+    let w = w_h * w_s * w_l * w_neg_sat;
     if w <= 1e-4 {
         return (r, g, b);
     }
@@ -760,17 +765,17 @@ fn denoise_shadow_luma(
     sum / weights
 }
 
-/// Core 16-bit FP16 Bayer RAW -> natural RGBA_8888 renderer (v0.5.0).
+/// Core 16-bit FP16 Bayer RAW -> natural RGBA_8888 renderer (v0.5.1).
 ///
 /// Pipeline:
 /// 1. FP16 -> f32 + lens-shading gain map + white-balance normalization
 /// 2. Backlit-aware exposure gain (1.0..=2.15x), scene white point / under-white normalization,
 ///    and adaptive flare black-point estimate
 /// 3. Hamilton-Adams 2-pass directional Bayer demosaic (clean fine edges, minimal moire)
-/// 4. Edge-aware 2D bilateral local tone map for high-DR backlit and harsh-sun scenes
-/// 5. Camera RGB -> ProPhoto -> sRGB via exact 3x3 color matrices + soft gamut toe
+/// 4. Per-channel Bayer sensor-clip reconstruction in WB space + camera -> sRGB 3x3 matrix
+/// 5. Edge-aware 2D bilateral local tone map for high-DR backlit and harsh-sun scenes
 /// 6. Physical sensor-clip white recovery + hue-preserving peak-channel shoulder (KNEE 0.62)
-/// 7. 75% luma-preserving tone curve + magenta-calming skin harmony + blue/purple shadow suppression
+/// 7. 75% luma-preserving tone curve + cool/magenta-calming skin harmony + shadow cast suppression
 /// 8. Shadow-aware luma micro-sharpening, shadow chroma smoothing, and noise-adaptive luma denoise
 #[allow(clippy::too_many_arguments)]
 pub fn render_fp16_bayer(
@@ -874,47 +879,61 @@ pub fn render_fp16_bayer(
             let ch = cfa_channel(cfa, x, y);
             let wb_rgb = demosaic_chroma_at(&bayer, &green, width, height, x, y, ch);
 
-            let lsc = if let Some((gm, mw, mh)) = gain_map {
-                (0.25
-                    * (sample_gain(gm, mw, mh, u, v, 0)
-                        + sample_gain(gm, mw, mh, u, v, 1)
-                        + sample_gain(gm, mw, mh, u, v, 2)
-                        + sample_gain(gm, mw, mh, u, v, 3)))
-                .max(1.0)
+            let (lsc_r, lsc_g, lsc_b) = if let Some((gm, mw, mh)) = gain_map {
+                let gr = sample_gain(gm, mw, mh, u, v, 0).max(0.5);
+                let gg = (0.5 * (sample_gain(gm, mw, mh, u, v, 1) + sample_gain(gm, mw, mh, u, v, 2))).max(0.5);
+                let gb = sample_gain(gm, mw, mh, u, v, 3).max(0.5);
+                (gr, gg, gb)
             } else {
-                1.0
+                (1.0, 1.0, 1.0)
             };
-            let raw_r = wb_rgb[0] * wp[0] / lsc;
-            let raw_g = wb_rgb[1] * wp[1] / lsc;
-            let raw_b = wb_rgb[2] * wp[2] / lsc;
-            let raw_min = raw_r.min(raw_g).min(raw_b);
+            let mut wb_r = wb_rgb[0];
+            let mut wb_g = wb_rgb[1];
+            let mut wb_b = wb_rgb[2];
+            let raw_r = wb_r * wp[0] / lsc_r;
+            let raw_g = wb_g * wp[1] / lsc_g;
+            let raw_b = wb_b * wp[2] / lsc_b;
+
+            // Daylight sensors clip Green ~1 stop before Red/Blue (producing magenta/pink fringes);
+            // reconstruct any clipped Bayer channel from the unclipped pair in white-balanced space.
+            if raw_g > 0.80 {
+                let g_clip = smoothstep(0.80, 0.94, raw_g);
+                let rb_floor = wb_r.min(wb_b);
+                if rb_floor > wb_g {
+                    wb_g += (rb_floor - wb_g) * g_clip;
+                }
+            }
+            if raw_r > 0.80 {
+                let r_clip = smoothstep(0.80, 0.94, raw_r);
+                let gb_floor = wb_g.min(wb_b);
+                if gb_floor > wb_r {
+                    wb_r += (gb_floor - wb_r) * r_clip;
+                }
+            }
+            if raw_b > 0.80 {
+                let b_clip = smoothstep(0.80, 0.94, raw_b);
+                let rg_floor = wb_r.min(wb_g);
+                if rg_floor > wb_b {
+                    wb_b += (rg_floor - wb_b) * b_clip;
+                }
+            }
+
             let raw_max = raw_r.max(raw_g).max(raw_b);
-            let sensor_clip_t = if raw_max > 0.94 {
-                smoothstep(0.86, 0.97, raw_min)
+            let wb_min = wb_r.min(wb_g).min(wb_b);
+            let wb_max = wb_r.max(wb_g).max(wb_b);
+            let sensor_clip_t = if raw_max > 0.82 && wb_max > 0.95 {
+                smoothstep(0.82, 0.95, raw_max) * smoothstep(0.76, 0.96, wb_min)
             } else {
                 0.0
             };
 
-            let cr = wb_rgb[0] * wp[0] * total_gain;
-            let cg = wb_rgb[1] * wp[1] * total_gain;
-            let cb = wb_rgb[2] * wp[2] * total_gain;
+            let cr = wb_r * wp[0] * total_gain;
+            let cg = wb_g * wp[1] * total_gain;
+            let cb = wb_b * wp[2] * total_gain;
 
-            // Soft linear gamut compression for negative out-of-gamut channels (e.g. vivid orange B < 0)
-            let r_raw = ccm[0] * cr + ccm[1] * cg + ccm[2] * cb;
-            let g_raw = ccm[3] * cr + ccm[4] * cg + ccm[5] * cb;
-            let b_raw = ccm[6] * cr + ccm[7] * cg + ccm[8] * cb;
-            let y_raw = (0.2126 * r_raw + 0.7152 * g_raw + 0.0722 * b_raw).max(0.0);
-            let min_raw = r_raw.min(g_raw).min(b_raw);
-            let (mut r, mut g, mut b) = if min_raw < 0.0 && y_raw > 1e-5 {
-                let k = (y_raw * 0.96) / (y_raw - min_raw);
-                (
-                    (y_raw + (r_raw - y_raw) * k).max(0.0),
-                    (y_raw + (g_raw - y_raw) * k).max(0.0),
-                    (y_raw + (b_raw - y_raw) * k).max(0.0),
-                )
-            } else {
-                (r_raw.max(0.0), g_raw.max(0.0), b_raw.max(0.0))
-            };
+            let mut r = (ccm[0] * cr + ccm[1] * cg + ccm[2] * cb).max(0.0);
+            let mut g = (ccm[3] * cr + ccm[4] * cg + ccm[5] * cb).max(0.0);
+            let mut b = (ccm[6] * cr + ccm[7] * cg + ccm[8] * cb).max(0.0);
 
             let pre_flare_luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             // Remove adaptive flare pedestal before local tone so deep blacks stay anchored at 0
@@ -969,15 +988,17 @@ pub fn render_fp16_bayer(
             sb = hb;
 
             let y_srgb = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+            let max_s_pre = sr.max(sg).max(sb);
             // Suppress deep-shadow purple/magenta (R > G && B > G) and cold blue cloth cast (B > G)
-            if y_srgb < 0.29 {
+            // Only true shadows (all channels low) are adjusted; bright saturated reds keep full chroma.
+            if y_srgb < 0.29 && max_s_pre < 0.34 {
                 if sr > sg && sb > sg {
                     let w_purp = (1.0 - smoothstep(0.12, 0.28, y_srgb)) * 0.82;
                     let excess = sr.min(sb) - sg;
                     sr = (sr - excess * w_purp).max(0.0);
                     sb = (sb - excess * w_purp).max(0.0);
                 } else if sb > sg {
-                    let chroma_s = sr.max(sg).max(sb) - sr.min(sg).min(sb);
+                    let chroma_s = max_s_pre - sr.min(sg).min(sb);
                     let w_blue = (1.0 - smoothstep(0.14, 0.29, y_srgb))
                         * (1.0 - smoothstep(0.12, 0.24, chroma_s))
                         * 0.85;
@@ -986,8 +1007,9 @@ pub fn render_fp16_bayer(
                 }
             }
             let y_adj = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
-            let shadow_chroma = 0.28 + 0.72 * smoothstep(0.03, 0.26, y_adj);
-            let headroom = 1.0 - smoothstep(0.82, 0.98, sr.max(sg).max(sb));
+            let max_s_adj = sr.max(sg).max(sb);
+            let shadow_chroma = 0.28 + 0.72 * smoothstep(0.03, 0.26, max_s_adj);
+            let headroom = 1.0 - smoothstep(0.82, 0.98, max_s_adj);
             let footroom = smoothstep(0.0, 0.06, sr.min(sg).min(sb));
             let boost = 1.0 + (SAT_BOOST - 1.0) * smoothstep(0.14, 0.34, y_adj) * headroom * footroom;
             let eff_sat = shadow_chroma * boost;
@@ -1543,5 +1565,113 @@ mod tests {
             (edge_dark as i32 - interior_dark as i32).abs() <= 4,
             "local tone halo at sharp boundary: edge={edge_dark}, interior={interior_dark}"
         );
+    }
+
+    #[test]
+    fn saturated_scarlet_red_stays_bright_and_continuous() {
+        // Realistic sRGB CCM with negative green off-diagonal on saturated red:
+        // Left red (R=0.45, G=0.04, B=0.04) has y_raw > 0 with g_raw < 0;
+        // Right purer red (R=0.45, G=0.02, B=0.04) crosses near y_raw <= 0.
+        let (w, h) = (32usize, 32usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let v = if y < 16 {
+                    0.55
+                } else {
+                    let g = if x < 16 { 0.04 } else { 0.02 };
+                    match cfa_channel(0, x, y) {
+                        0 => 0.45,
+                        1 | 2 => g,
+                        _ => 0.04,
+                    }
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let display = [
+            1.35, -0.25, -0.10,
+            -0.28, 1.38, -0.10,
+            -0.04, -0.20, 1.24,
+        ];
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(&raw, w, h, 0, 0, false, [1.0; 3], None, identity, display, &mut out)
+            .unwrap();
+        let left_r = out[(24 * w + 8) * 4];
+        let right_r = out[(24 * w + 24) * 4];
+        assert!(left_r >= 170 && right_r >= 170, "scarlet red crushed: left={left_r}, right={right_r}");
+        assert!(
+            (left_r as i32 - right_r as i32).abs() <= 12,
+            "scarlet red discontinuity: left={left_r}, right={right_r}"
+        );
+    }
+
+    #[test]
+    fn green_only_sensor_clip_produces_white_not_magenta_and_keeps_blue_sky() {
+        // Daylight white balance where Green clips ~1 stop before Red and Blue
+        let (w, h) = (64usize, 64usize);
+        let wp = [0.48f32, 1.0, 0.58];
+        let s2p = [1.0 / wp[0], 0.0, 0.0, 0.0, 1.0 / wp[1], 0.0, 0.0, 0.0, 1.0 / wp[2]];
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let (r, g, b) = match (x < 32, y < 32) {
+                    (true, true) => (0.67, 1.00, 0.81),   // green-clipped white highlight
+                    (false, true) => (0.54, 0.92, 0.63),  // half-clipped transition highlight
+                    (true, false) => (0.20, 0.80, 0.68),  // bright unclipped blue sky
+                    (false, false) => (0.08, 0.16, 0.09), // mid-grey wall
+                };
+                let v = match cfa_channel(0, x, y) {
+                    0 => r,
+                    1 | 2 => g,
+                    _ => b,
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+        let mut out = vec![0u8; w * h * 4];
+        render_fp16_bayer(&raw, w, h, 0, 0, false, wp, None, s2p, identity, &mut out).unwrap();
+
+        let clip_idx = (16 * w + 16) * 4;
+        let (cr, cg, cb) = (out[clip_idx], out[clip_idx + 1], out[clip_idx + 2]);
+        assert!(
+            cr >= 246 && cg >= 246 && cb >= 246 && (cr as i32 - cg as i32).abs() <= 4,
+            "green-clipped white turned magenta: ({cr}, {cg}, {cb})"
+        );
+
+        let half_idx = (16 * w + 48) * 4;
+        let (hr, hg, hb) = (out[half_idx], out[half_idx + 1], out[half_idx + 2]);
+        assert!(
+            (hr as i32 - hg as i32).abs() <= 8 && (hb as i32 - hg as i32).abs() <= 8,
+            "half-clipped highlight turned pink: ({hr}, {hg}, {hb})"
+        );
+
+        let sky_idx = (48 * w + 16) * 4;
+        let (sr, sg, sb) = (out[sky_idx], out[sky_idx + 1], out[sky_idx + 2]);
+        assert!(
+            sb as i32 - sr as i32 >= 35,
+            "blue sky was bleached: ({sr}, {sg}, {sb})"
+        );
+    }
+
+    #[test]
+    fn backlit_cool_purple_skin_is_gently_warmed() {
+        let (ir, ig, ib) = (128.0 / 255.0, 108.0 / 255.0, 120.0 / 255.0);
+        let (_nr, ng, nb) = skin_harmony_srgb(ir, ig, ib);
+        assert!(
+            (nb - ng) < (ib - ig) * 0.65,
+            "cool purple backlit skin not warmed: B-G {:.4} -> {:.4}",
+            ib - ig,
+            nb - ng
+        );
+
+        // Saturated purple (sat = 0.64) must remain unchanged
+        let (pr, pg, pb) = (0.55f32, 0.20f32, 0.48f32);
+        let (or, og, ob) = skin_harmony_srgb(pr, pg, pb);
+        assert_eq!((or, og, ob), (pr, pg, pb));
     }
 }

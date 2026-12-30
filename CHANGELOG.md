@@ -2,6 +2,15 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.8
+
+Rust RAW render motoru v0.5.1: `v1.36.7` cihaz testlerinde (kıyas: stok/Camera `133804`) görülen kırmızı kararma/beneklenme, neon pembe patlamış alanlar, beyaz tavanın pembeleşmesi ve ters ışık mor cilt tonu giderildi. S25 Ultra cihaz doğrulaması bekliyor.
+
+- **Kırmızı renk çökmesi ve beneklenme (`render_fp16_bayer`):** v0.5.0'daki doğrusal gamut eğrisinin (`y_raw / (y_raw - min_raw)`) kırmızı kanalı `y_raw <= 1e-5` sınırında kesintili çökertmesi kaldırıldı. Gölge mor/mavi bastırma ve `shadow_chroma` artık `y` parlaklığı yerine `max(R, G, B)` değerine bakıyor; koyu/parlak doygun kırmızı (yangın tüpü vb.) kararmadan canlı kalıyor.
+- **Yeşil kanal erken kırpılması (`raw_g > 0.80`):** Gün ışığı beyaz dengesinde yeşil kanal kırmızı ve maviden ~1 stop önce doyup pembe/macenta kenar oluşturuyordu. Kırpılan Bayer kanalları matris öncesi beyaz dengeli uzayda diğer iki kanaldan yeniden kuruluyor; kanal bazlı `lsc_r/g/b` ve `sensor_clip_t` ile pembe saçaklanma yerine temiz beyaz üretiliyor.
+- **Beyaz tavan koruması (`ViewfinderColour`, `PhotonEngine.java`):** `apply()` parlak nötrleri (`inMin 0.78..0.97`) birim matrise söndürerek `(255,255,255)` beyazının pembe `(255,249,255)` kalmasını önler ve taşan kanalları parlaklığa doğru yuvarlar. Rust yolunda `maxMatrixChange = 0.16` sınırı eklendi.
+- **Ters ışık soğuk cilt (`skin_harmony_srgb`):** Alt ton sınırı `-28° → -52°` (doygunluk sınırı korumalı) genişletildi; mavi gökyüzü altında moraran yüzler sıcaklığa çekiliyor.
+
 ## v1.36.7
 
 Rust RAW render motoru v0.5.0: beyaz noktası çökmesi, sütlü siyah/mavi gölge kayması, pembe/macenta cilt ve kırmızı kanal kırpılması, turuncu yelekte negatif kanal kesilmesi ve yüksek dinamik aralıklı yerel ton eksikliği giderildi. S25 Ultra cihaz doğrulaması bekliyor.

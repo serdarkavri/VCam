@@ -223,6 +223,11 @@ final class ViewfinderColour {
      * @return what was done, for the photo's description
      */
     static String match(ByteBuffer pixels, int width, int height, Bitmap viewfinder) {
+        return match(pixels, width, height, viewfinder, MOST_MATRIX_CHANGE);
+    }
+
+    static String match(ByteBuffer pixels, int width, int height, Bitmap viewfinder,
+                        double maxMatrixChange) {
         long start = SystemClock.elapsedRealtime();
         IntBuffer photo = pixels.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
         if (photo.capacity() < width * height) {
@@ -294,7 +299,7 @@ final class ViewfinderColour {
             return report("kept own colour: " + pairs.count + " pairs, " + placement, start);
         }
         double[][] gains = whiteBalance(pairs);
-        double[][] matrix = colourMatrix(pairs, gains);
+        double[][] matrix = colourMatrix(pairs, gains, maxMatrixChange);
         double[][] identity = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
         double errorBefore = pairs.error(identity);
         double errorGains = pairs.error(gains);
@@ -610,7 +615,7 @@ final class ViewfinderColour {
      * A 3x3 matrix taking the photo's chromaticities to the viewfinder's, held towards [gains]
      * where the scene says little, robust to pairs that do not match (motion, misplacement).
      */
-    private static double[][] colourMatrix(Pairs pairs, double[][] gains) {
+    private static double[][] colourMatrix(Pairs pairs, double[][] gains, double maxMatrixChange) {
         int n = pairs.count;
         double[][] m = {gains[0].clone(), gains[1].clone(), gains[2].clone()};
         double[] robust = new double[n];
@@ -664,10 +669,10 @@ final class ViewfinderColour {
         for (int c = 0; c < 3; c++) {
             for (int r = 0; r < 3; r++) m[c][r] /= grey;
         }
-        // No entry strays further than MOST_MATRIX_CHANGE from the white balance alone
+        // No entry strays further than maxMatrixChange from the white balance alone
         double change = largestChange(m, gains);
-        if (change > MOST_MATRIX_CHANGE) {
-            double keep = MOST_MATRIX_CHANGE / change;
+        if (change > maxMatrixChange) {
+            double keep = maxMatrixChange / change;
             for (int c = 0; c < 3; c++) {
                 for (int r = 0; r < 3; r++) m[c][r] = gains[c][r] + keep * (m[c][r] - gains[c][r]);
             }
@@ -725,10 +730,31 @@ final class ViewfinderColour {
                     float r = TO_LINEAR[p & 255];
                     float g = TO_LINEAR[p >>> 8 & 255];
                     float b = TO_LINEAR[p >>> 16 & 255];
+                    float mr = m[0] * r + m[1] * g + m[2] * b;
+                    float mg = m[3] * r + m[4] * g + m[5] * b;
+                    float mb = m[6] * r + m[7] * g + m[8] * b;
+                    float inMin = Math.min(r, Math.min(g, b));
+                    if (inMin > 0.78f) {
+                        float t = Math.min(1f, (inMin - 0.78f) / 0.19f);
+                        float fade = t * t * (3f - 2f * t);
+                        mr += (r - mr) * fade;
+                        mg += (g - mg) * fade;
+                        mb += (b - mb) * fade;
+                    }
+                    float peak = Math.max(mr, Math.max(mg, mb));
+                    if (peak > 1f) {
+                        float yOut = LUMA[0] * mr + LUMA[1] * mg + LUMA[2] * mb;
+                        if (yOut < 1f && peak > yOut + 1e-5f) {
+                            float keep = Math.max(0f, (1f - yOut) / (peak - yOut));
+                            mr = yOut + (mr - yOut) * keep;
+                            mg = yOut + (mg - yOut) * keep;
+                            mb = yOut + (mb - yOut) * keep;
+                        }
+                    }
                     line[x] = p & 0xFF000000
-                            | encode(m[6] * r + m[7] * g + m[8] * b) << 16
-                            | encode(m[3] * r + m[4] * g + m[5] * b) << 8
-                            | encode(m[0] * r + m[1] * g + m[2] * b);
+                            | encode(mb) << 16
+                            | encode(mg) << 8
+                            | encode(mr);
                 }
                 rows.position(y * width);
                 rows.put(line);
