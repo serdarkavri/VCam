@@ -2,6 +2,14 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.11
+
+Rust RAW render motoru v0.6.2: `v1.36.10` S25 Ultra ayna selfiede (`183210`, kıyas Viewfinder `183240`) görülen soluk/düşük kontrastlı görünüm (`Y=222` gri beyaz tavanı, `-24..-34` orta ton/cilt kararması ve `-%20` doygunluk kaybı) giderildi. Koyu örme kumaştaki NPU karo artefaktının `v1.36.10`'da temizlendiği cihaz fotoğrafında (`183210`) doğrulandı; yeni ton ve doygunluk değişiklikleri S25 Ultra cihaz doğrulaması bekliyor.
+
+- **Çift parlak alan sıkıştırması kaldırıldı (`vcam-render/rust/src/viewfinder.rs`, `lib.rs`):** `y_target` parlak kırılma noktası `0.70 → 0.85`, kırpılmış vizör hedefi `lg_clip` `0.775 → 0.88`, `vf_tone_grid` güvenlik omzu `0.74/1.28 → 0.88/1.30` düzeyine çekildi; pozitif keskinleştirme üst sınırı `0.90..0.97` yapıldı. Parlak duvarlar `222` gri tavanı yerine `241+` temiz beyaza ulaşırken kırpılmış gökyüzünde 16-bit bulut dokusu korunur.
+- **Siyah giyside orta ton kararması giderildi (`build_spatial_tone_grid`, `fit_viewfinder`, `lib.rs`):** `lg_mean` hesabına orta ton ağırlığı (`0.15 + 0.85 * smoothstep(0.004, 0.035, y_raw)`) eklenerek siyah kazak/mont alanlarının ortalama kazancı aşağı çekmesi önlendi; parlak gökyüzü korumasında (`delta < 0 && y_raw > 0.45`) sönümleme `0.96` ile gökyüzünü patlatmadan tutar; `blend` eğrisi `0.60..0.75` korelasyonda tam eşleşmeye ulaşır. Yedek hatta `p70_cap` devredeyken `white` referansı orantılı ölçeklenir.
+- **Nötr koruyan vizör doygunluk eşlemesi (`fit_sat_scale`, `suppress_shadow_color_casts_srgb`):** Paralaks korumalı `3×3` matris sınırı (`MAX_MATRIX_CHANGE = 0.08`) korunurken kalan doygunluk farkı sRGB kroma uzayında (`cr >= 0.08, cv >= 0.11`, krem duvarlar hariç) doğrudan ölçülüp nötr beyaz/grilere dokunmadan `sat_scale` (`0.90..1.38`, raporda `sat=`) olarak uygulanır. `vf_guided` modunda `shadow_chroma` yalnız dip siyah gürültü tabanına (`max_s < 0.14`, sRGB `< 36`) indirildi; koyu sıcak cilt ve kırmızı kumaş gölgeleri canlılığını korur.
+
 ## v1.36.10
 
 Rust RAW render motoru v0.6.1, `:npu-denoise` ve `NightCapturer` kararlılık güncellemesi: `v1.36.9` S25 Ultra testlerinde (`190153`, `084438`, `084506`, `084517`) görülen koyu örme kumaşta sarı/mavi NPU karo artefaktları, deklanşör sonrası 2,2 sn gecikme/yeniden pozlama kayması, 3B paralaks kaynaklı camgöbeği beyaz kayması, sütlü sisli vizör tabanı / düzleşmiş güneş-gölge ayrımı ve koyu gölgede mavi/macenta ton sapmaları giderildi. S25 Ultra cihaz doğrulaması bekliyor.

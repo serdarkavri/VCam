@@ -4,7 +4,7 @@ use std::slice;
 mod viewfinder;
 pub use viewfinder::ViewfinderRef;
 
-const VERSION_CSTR: &[u8] = b"0.6.1\0";
+const VERSION_CSTR: &[u8] = b"0.6.2\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -394,6 +394,7 @@ fn suppress_shadow_color_casts_srgb(
     mut sg: f32,
     mut sb: f32,
     sat_target: f32,
+    vf_guided: bool,
 ) -> (f32, f32, f32) {
     let y_srgb = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
     let max_s_pre = sr.max(sg).max(sb);
@@ -415,11 +416,19 @@ fn suppress_shadow_color_casts_srgb(
     }
     let y_adj = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
     let max_s_adj = sr.max(sg).max(sb);
-    let shadow_chroma = 0.28 + 0.72 * smoothstep(0.03, 0.26, max_s_adj);
+    let shadow_chroma = if vf_guided {
+        0.38 + 0.62 * smoothstep(0.02, 0.14, max_s_adj)
+    } else {
+        0.28 + 0.72 * smoothstep(0.03, 0.26, max_s_adj)
+    };
     let headroom = 1.0 - smoothstep(0.82, 0.98, max_s_adj);
     let footroom = smoothstep(0.0, 0.06, sr.min(sg).min(sb));
-    let boost =
-        1.0 + (sat_target - 1.0) * smoothstep(0.14, 0.34, y_adj) * headroom * footroom;
+    let boost_y = if vf_guided {
+        smoothstep(0.10, 0.24, y_adj)
+    } else {
+        smoothstep(0.14, 0.34, y_adj)
+    };
+    let boost = 1.0 + (sat_target - 1.0) * boost_y * headroom * footroom;
     let eff_sat = shadow_chroma * boost;
     sr = (y_adj + (sr - y_adj) * eff_sat).clamp(0.0, 1.0);
     sg = (y_adj + (sg - y_adj) * eff_sat).clamp(0.0, 1.0);
@@ -1021,6 +1030,7 @@ pub fn render_fp16_bayer_with_viewfinder(
     });
     let vf_matrix = vf_match.as_ref().and_then(|m| m.matrix);
     let vf_tone_grid = vf_match.as_ref().and_then(|m| m.tone_grid.as_ref());
+    let vf_sat_scale = vf_match.as_ref().map(|m| m.sat_scale).unwrap_or(1.0);
     let vf_tone_active = vf_tone_grid.is_some();
     let vf_colour_active = vf_matrix.is_some();
     let render_report = vf_match
@@ -1028,12 +1038,15 @@ pub fn render_fp16_bayer_with_viewfinder(
         .map(|m| m.report.clone())
         .unwrap_or_default();
 
-    let (white, white_boost, p995_raw) =
+    let (mut white, white_boost, p995_raw) =
         estimate_white(&bayer, &green, width, height, cfa, &cam_to_display, gain);
     let mut total_gain = gain * white_boost;
     if stats.s50 < 0.35 && p995_raw > stats.lin70 * 1.05 {
         let p70_cap = (0.47 / stats.lin70.max(0.02)).max(1.0);
-        total_gain = total_gain.min(p70_cap);
+        if p70_cap < total_gain {
+            white = (white * (p70_cap / total_gain)).max(1.0);
+            total_gain = p70_cap;
+        }
     }
 
     let lin005 = srgb_eotf(stats.s005) * total_gain;
@@ -1161,8 +1174,8 @@ pub fn render_fp16_bayer_with_viewfinder(
                 }
 
                 let max_c = r.max(g).max(b);
-                if max_c > 0.74 {
-                    let mapped = highlight_shoulder_knee(max_c, 1.28, 0.74);
+                if max_c > 0.88 {
+                    let mapped = highlight_shoulder_knee(max_c, 1.30, 0.88);
                     let scale = mapped / max_c;
                     r *= scale;
                     g *= scale;
@@ -1185,7 +1198,7 @@ pub fn render_fp16_bayer_with_viewfinder(
 
                 let (sr, sg, sb) = (srgb_oetf(r), srgb_oetf(g), srgb_oetf(b));
                 let (sr, sg, sb) = calm_magenta_fringe_srgb(sr, sg, sb);
-                suppress_shadow_color_casts_srgb(sr, sg, sb, 1.0)
+                suppress_shadow_color_casts_srgb(sr, sg, sb, vf_sat_scale, true)
             } else {
                 r *= total_gain;
                 g *= total_gain;
@@ -1250,6 +1263,7 @@ pub fn render_fp16_bayer_with_viewfinder(
                     sg,
                     sb,
                     if vf_colour_active { 1.0 } else { SAT_BOOST },
+                    false,
                 )
             };
 
@@ -1354,11 +1368,11 @@ pub fn render_fp16_bayer_with_viewfinder(
                 b_f += (cb - b_f) * w_cnr;
             }
 
-            // Prevent positive sharpening from flat-clipping a dominant highlight channel (e.g. skin R)
+            // Prevent positive sharpening from flat-clipping bright sky/skin highlight edges
             if delta > 0.0 {
                 let max_f = r_f.max(g_f).max(b_f);
-                if max_f > 0.92 {
-                    delta *= (1.0 - max_f).clamp(0.0, 0.08) / 0.08;
+                if max_f > 0.90 {
+                    delta *= (0.97 - max_f).clamp(0.0, 0.07) / 0.07;
                 }
             }
 
@@ -2812,6 +2826,126 @@ mod tests {
         assert!(
             report.contains("VF tone+colour"),
             "large 17% shift dropped out of VF alignment: report={report}"
+        );
+    }
+
+    #[test]
+    fn indoor_mirror_selfie_matches_viewfinder_brightness_white_ceiling_and_saturation() {
+        // Mirrors v1.36.10 183210 vs Viewfinder 183240:
+        // 45% black sweater, 20% bright wall, 15% mid wall, 12% warm skin, 8% red blanket.
+        // RAW is linear DNG (-0.65 EV on midtones, flatter colorimetric saturation) vs vivid VF.
+        let (w, h) = (128usize, 128usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let (r, g, b) = if y >= 70 && x < 92 {
+                    // Black ribbed sweater (~45% of frame) with tiny sensor black floor
+                    (0.0055, 0.0055, 0.0052)
+                } else if y >= 70 {
+                    // Warm red blanket in shadow (~8% of frame), flatter raw colorimetric RGB
+                    (0.11, 0.042, 0.036)
+                } else if (28..70).contains(&y) && (42..86).contains(&x) {
+                    // Lit warm cheek/skin (~12% of frame), flatter raw colorimetric RGB
+                    (0.16, 0.105, 0.080)
+                } else if x < 54 {
+                    // Bright warm-white wall (~20% of frame)
+                    (0.76, 0.75, 0.71)
+                } else {
+                    // Mid-lit wall (~15% of frame)
+                    (0.32, 0.28, 0.22)
+                };
+                let v = match cfa_channel(0, x, y) {
+                    0 => r,
+                    1 | 2 => g,
+                    _ => b,
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+
+        let (vf_w, vf_h) = (64usize, 64usize);
+        let mut vf_rgba = vec![255u8; vf_w * vf_h * 4];
+        for vy in 0..vf_h {
+            let y = vy * h / vf_h;
+            for vx in 0..vf_w {
+                let x = vx * w / vf_w;
+                let (r, g, b) = if y >= 70 && x < 92 {
+                    (14, 14, 14)
+                } else if y >= 70 {
+                    (147, 81, 72)
+                } else if (28..70).contains(&y) && (42..86).contains(&x) {
+                    (159, 113, 89)
+                } else if x < 54 {
+                    (254, 253, 247)
+                } else {
+                    (200, 186, 161)
+                };
+                let idx = (vy * vf_w + vx) * 4;
+                vf_rgba[idx] = r;
+                vf_rgba[idx + 1] = g;
+                vf_rgba[idx + 2] = b;
+            }
+        }
+
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        let vf = ViewfinderRef {
+            rgba: &vf_rgba,
+            width: vf_w,
+            height: vf_h,
+            match_tone: true,
+        };
+        let (_, _, report) = render_fp16_bayer_with_viewfinder(
+            &raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, Some(vf), &mut out,
+        )
+        .unwrap();
+
+        let hsv_sat = |idx: usize| -> f32 {
+            let (r, g, b) = (out[idx] as f32, out[idx + 1] as f32, out[idx + 2] as f32);
+            let mx = r.max(g).max(b);
+            let mn = r.min(g).min(b);
+            if mx <= 1.0 { 0.0 } else { (mx - mn) / mx }
+        };
+
+        let bright_wall = (20 * w + 24) * 4;
+        let bright_y = luma709(out[bright_wall], out[bright_wall + 1], out[bright_wall + 2]);
+        assert!(
+            bright_y >= 240.0,
+            "bright wall capped grey: Y={bright_y:.1} ({},{},{}), report={report}",
+            out[bright_wall], out[bright_wall + 1], out[bright_wall + 2]
+        );
+
+        let mid_wall = (20 * w + 100) * 4;
+        let mid_y = luma709(out[mid_wall], out[mid_wall + 1], out[mid_wall + 2]);
+        assert!(
+            mid_y >= 176.0,
+            "mid wall darkened: Y={mid_y:.1}, report={report}"
+        );
+
+        let cheek = (48 * w + 64) * 4;
+        let cheek_y = luma709(out[cheek], out[cheek + 1], out[cheek + 2]);
+        let cheek_s = hsv_sat(cheek);
+        assert!(
+            cheek_y >= 112.0 && cheek_s >= 0.40,
+            "cheek pale/dark: Y={cheek_y:.1} S={cheek_s:.2} ({},{},{}), report={report}",
+            out[cheek], out[cheek + 1], out[cheek + 2]
+        );
+
+        let blanket = (100 * w + 110) * 4;
+        let blanket_y = luma709(out[blanket], out[blanket + 1], out[blanket + 2]);
+        let blanket_s = hsv_sat(blanket);
+        assert!(
+            blanket_y >= 85.0 && blanket_s >= 0.47,
+            "red blanket pale/dark: Y={blanket_y:.1} S={blanket_s:.2} ({},{},{}), report={report}",
+            out[blanket], out[blanket + 1], out[blanket + 2]
+        );
+
+        let sweater = (100 * w + 40) * 4;
+        let sweater_y = luma709(out[sweater], out[sweater + 1], out[sweater + 2]);
+        assert!(
+            sweater_y <= 22.0,
+            "black sweater lifted: Y={sweater_y:.1}, report={report}"
         );
     }
 }

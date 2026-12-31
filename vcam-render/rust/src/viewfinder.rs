@@ -1,4 +1,4 @@
-use crate::{demosaic_chroma_at, smoothstep, srgb_eotf};
+use crate::{demosaic_chroma_at, smoothstep, srgb_eotf, srgb_oetf};
 
 const COARSE_CELLS: usize = 24;
 const FINE_CELLS: usize = 64;
@@ -102,6 +102,7 @@ impl SpatialToneGrid {
 pub struct ViewfinderMatch {
     pub matrix: Option<[f32; 9]>,
     pub tone_grid: Option<SpatialToneGrid>,
+    pub sat_scale: f32,
     pub report: String,
 }
 
@@ -901,6 +902,58 @@ fn fit_colour_matrix(pairs: &Pairs, gains: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     m
 }
 
+fn fit_sat_scale(pairs: &Pairs, matrix: Option<[f32; 9]>, blend: f32) -> f32 {
+    let mut sum_log = 0.0f64;
+    let mut w_sum = 0.0f64;
+    for i in 0..pairs.photo.len() {
+        let x = pairs.photo[i];
+        let y = pairs.shown[i];
+        let mx = if let Some(m) = matrix {
+            let r = (m[0] as f64 * x[0] + m[1] as f64 * x[1] + m[2] as f64 * x[2]).max(0.0);
+            let g = (m[3] as f64 * x[0] + m[4] as f64 * x[1] + m[5] as f64 * x[2]).max(0.0);
+            let b = (m[6] as f64 * x[0] + m[7] as f64 * x[1] + m[8] as f64 * x[2]).max(0.0);
+            let ly = (LUMA64[0] * r + LUMA64[1] * g + LUMA64[2] * b).max(1e-6);
+            [r / ly, g / ly, b / ly]
+        } else {
+            x
+        };
+        // Evaluate chroma directly in sRGB midtone space (matching suppress_shadow_color_casts_srgb)
+        let sr = [
+            srgb_oetf((0.25 * mx[0]) as f32) as f64,
+            srgb_oetf((0.25 * mx[1]) as f32) as f64,
+            srgb_oetf((0.25 * mx[2]) as f32) as f64,
+        ];
+        let sv = [
+            srgb_oetf((0.25 * y[0]) as f32) as f64,
+            srgb_oetf((0.25 * y[1]) as f32) as f64,
+            srgb_oetf((0.25 * y[2]) as f32) as f64,
+        ];
+        let yr = LUMA64[0] * sr[0] + LUMA64[1] * sr[1] + LUMA64[2] * sr[2];
+        let yv = LUMA64[0] * sv[0] + LUMA64[1] * sv[1] + LUMA64[2] * sv[2];
+        let dr = [sr[0] - yr, sr[1] - yr, sr[2] - yr];
+        let dv = [sv[0] - yv, sv[1] - yv, sv[2] - yv];
+        let cr = (dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]).sqrt();
+        let cv = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+        if cr < 0.08 || cv < 0.11 {
+            continue;
+        }
+        let cos_sim = (dr[0] * dv[0] + dr[1] * dv[1] + dr[2] * dv[2]) / (cr * cv);
+        if cos_sim < 0.78 {
+            continue;
+        }
+        let ratio = (cv / cr).clamp(0.70, 1.55);
+        // Cap chroma weight at mid-chroma so skin and foliage are not drowned out by vivid accents
+        let w = pairs.weight[i] * cos_sim * cv.min(0.22);
+        sum_log += w * ratio.ln();
+        w_sum += w;
+    }
+    if w_sum <= 1e-4 {
+        return 1.0;
+    }
+    let srgb_ratio = (sum_log / w_sum).exp().clamp(0.90, 1.38) as f32;
+    1.0 + blend * (srgb_ratio - 1.0)
+}
+
 fn weighted_median(items: &mut [(f32, f32)]) -> Option<f32> {
     if items.is_empty() {
         return None;
@@ -976,13 +1029,14 @@ fn build_spatial_tone_grid(
             }
             raw_ys.push(y_raw[i]);
             vf_ys.push(y_vf);
-            let y_target_0 = if y_vf > 0.70 {
-                0.70 + 0.15 * (y_vf - 0.70) / (0.30 + (y_vf - 0.70))
+            let y_target_0 = if y_vf > 0.85 {
+                0.85 + 0.14 * (y_vf - 0.85) / (0.16 + (y_vf - 0.85))
             } else {
                 y_vf.max(1e-4)
             };
             let lg_0 = (y_target_0 / y_raw[i]).ln();
-            let w_0 = if vf_clip > 0.35 { 0.25 } else { 1.0 };
+            let mid_w0 = 0.15 + 0.85 * smoothstep(0.004, 0.035, y_raw[i]);
+            let w_0 = mid_w0 * if vf_clip > 0.35 { 0.25 } else { 1.0 };
             lg_0_sum += lg_0 * w_0;
             lg_0_wsum += w_0;
         }
@@ -1029,13 +1083,14 @@ fn build_spatial_tone_grid(
         if y_raw[i] < 1e-4 {
             continue;
         }
-        let y_target = if cleaned > 0.70 {
-            0.70 + 0.15 * (cleaned - 0.70) / (0.30 + (cleaned - 0.70))
+        let y_target = if cleaned > 0.85 {
+            0.85 + 0.14 * (cleaned - 0.85) / (0.16 + (cleaned - 0.85))
         } else {
             cleaned.max(1e-4)
         };
         let lg = (y_target / y_raw[i]).ln();
-        let w = if clip_vf[i] > 0.35 { 0.25 } else { 1.0 };
+        let mid_w = 0.15 + 0.85 * smoothstep(0.004, 0.035, y_raw[i]);
+        let w = mid_w * if clip_vf[i] > 0.35 { 0.25 } else { 1.0 };
         lg_samples.push((lg, w));
         raw_logs.push(log_y_raw[i]);
         vf_logs.push(vf_l);
@@ -1076,8 +1131,8 @@ fn build_spatial_tone_grid(
                 continue;
             }
             let cleaned = y_vf_clean[i];
-            let y_target = if cleaned > 0.70 {
-                0.70 + 0.15 * (cleaned - 0.70) / (0.30 + (cleaned - 0.70))
+            let y_target = if cleaned > 0.85 {
+                0.85 + 0.14 * (cleaned - 0.85) / (0.16 + (cleaned - 0.85))
             } else {
                 cleaned.max(1e-4)
             };
@@ -1085,7 +1140,7 @@ fn build_spatial_tone_grid(
             let lg_raw = if let Some(peak) = raw_clip_peak {
                 let clip_t = smoothstep(0.05, 0.45, clip_vf[i]);
                 if clip_t > 0.0 {
-                    let lg_clip = (0.775 / peak).ln();
+                    let lg_clip = (0.88 / peak).ln();
                     lg_unclipped * (1.0 - clip_t) + lg_clip * clip_t
                 } else {
                     lg_unclipped
@@ -1208,8 +1263,14 @@ fn build_spatial_tone_grid(
         } else {
             lg_mean
         };
-        let delta = (lg - lg_mean).clamp(-1.10, 1.22);
-        let damped = lg_mean + 0.74 * delta;
+        let delta = (lg - lg_mean).clamp(-1.10, 1.25);
+        // Never undo highlight protection on bright skies while still damping midtone HDR flattening
+        let damp = if delta < 0.0 && y_raw[i] > 0.45 {
+            0.96
+        } else {
+            0.74
+        };
+        let damped = lg_mean + damp * delta;
         let final_lg = lg_mean + blend * (damped - lg_mean);
         lg_grid[i] = final_lg;
         min_lg = min_lg.min(final_lg);
@@ -1330,7 +1391,7 @@ pub fn fit_viewfinder(
         return None;
     }
 
-    let blend = smoothstep(0.62, 0.80, fine.correlation as f32);
+    let blend = smoothstep(0.60, 0.75, fine.correlation as f32);
     let p = fine.placement;
     let pairs = collect_pairs(p, &frames, &raw_fine, &vf_fine, raw_dark_floor);
     let mut matrix_opt: Option<[f32; 9]> = None;
@@ -1370,6 +1431,8 @@ pub fn fit_viewfinder(
         }
     }
 
+    let sat_scale = fit_sat_scale(&pairs, matrix_opt, blend);
+
     let (tone_grid, tone_desc) = if vf.match_tone {
         if let Some((grid, min_lg, max_lg)) =
             build_spatial_tone_grid(p, &frames, &raw_fine, &vf_fine, matrix_opt, blend)
@@ -1397,8 +1460,13 @@ pub fn fit_viewfinder(
     } else {
         String::new()
     };
+    let sat_desc = if (sat_scale - 1.0).abs() >= 0.02 {
+        format!(" sat={sat_scale:.2}")
+    } else {
+        String::new()
+    };
     let report = format!(
-        "{mode_tag} turn {}{} scale {:.2} corr {:.3}{blend_desc} {mat_desc} {tone_desc}",
+        "{mode_tag} turn {}{} scale {:.2} corr {:.3}{blend_desc}{sat_desc} {mat_desc} {tone_desc}",
         p.turn * 90,
         if p.mirror { "M" } else { "" },
         p.scale,
@@ -1408,6 +1476,7 @@ pub fn fit_viewfinder(
     Some(ViewfinderMatch {
         matrix: matrix_opt,
         tone_grid,
+        sat_scale,
         report,
     })
 }
