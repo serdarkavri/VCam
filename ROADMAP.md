@@ -32,7 +32,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 
 ## Faz 4: Görüntü işleme
 - [~] 4.1 RAW/DNG çekim. v1.28.0: CAMERA modunda "RAW (DNG)" anahtarı, JPEG yanında DNG, cihaz testi bekliyor
-- [~] 4.2 Keskinleştirme, ton eğrisi, renk boru hattı (`:vcam-render` Rust RAW v0.6.0, v1.36.9: 16-bit vizör kılavuzlu uzamsal HDR + doğrusal `3x3` renk, `viewfinder.rs` bilateral kazanç haritası ve hareket ayıklama, `sensor_clip_t` `0.94+`, `Night` renk-only + `s50`/`p70_cap` yedek hat; S25 Ultra cihaz testi bekliyor)
+- [~] 4.2 Keskinleştirme, ton eğrisi, renk boru hattı (`:vcam-render` Rust RAW v0.6.1, v1.36.10: paralaks korumalı `collect_pairs`, `blend` geçişi, `vf_pedestal` sis tabanı, `3x3` `d_struct`, 8 geçişli bilateral, `0.74` makro HDR sönümleme, ortak gölge mavi/mor + macenta cilt temizliği, `NightCapturer` `lowLatency` pozlama kilidi; S25 Ultra cihaz testi bekliyor)
 - [ ] 4.3 Varsayılanları gözden geçir (`selectHighestResolution`, `photoQuality`)
 
 ## Faz 5: Temizlik
@@ -71,7 +71,7 @@ Durum: [ ] bekliyor, [~] sürüyor, [x] bitti. Sıra önemli: bir adım bitmeden
 - [~] 8.8 Gece/PhotoFoto vizörde hareketli bulanıklık animasyonu, deklanşörden işleme bitene kadar (v1.9.0, cihaz testi bekliyor)
 
 ## Faz 14: NPU denoise (kullanıcı isteği 2026-12-14)
-- [~] 14.1 NPU denoise her fotoğraf modunda, bağımsız `:npu-denoise` modülü (v1.31.0, cihaz testi bekliyor). Önceki kod `backup-before-revert` dalında (S2Engine ile birlikteydi)
+- [~] 14.1 NPU denoise her fotoğraf modunda, bağımsız `:npu-denoise` modülü (v1.31.0; v1.36.10: `NaN`/`Inf` temizliği, `32x32` DC kayma çıkarma, koyu blok kısma, parlaklık orantılı luma/kroma sınırı; S25 Ultra cihaz testi bekliyor). Önceki kod `backup-before-revert` dalında (S2Engine ile birlikteydi)
 
 ## Faz 15: Material 3 Expressive arayüz (kullanıcı isteği 2026-12-15)
 Hedef: tüm uygulama Pixel Kamera'nın son (10.1) Material 3 Expressive arayüzü baz alınarak. Views + Material 1.14.0, Compose yok. Karar kaydı ve Pixel kaynakları `docs/m3e.md`. Her adımda `tools/resvalidate` ile yerel kaynak doğrulaması, cihazda ekran görüntüsü.

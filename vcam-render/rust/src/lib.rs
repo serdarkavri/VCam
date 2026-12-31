@@ -4,7 +4,7 @@ use std::slice;
 mod viewfinder;
 pub use viewfinder::ViewfinderRef;
 
-const VERSION_CSTR: &[u8] = b"0.6.0\0";
+const VERSION_CSTR: &[u8] = b"0.6.1\0";
 
 /// Convert an IEEE-754 binary16 (FP16) bit pattern to f32, clamping NaN/negative values to 0.0.
 #[inline]
@@ -341,6 +341,90 @@ fn skin_harmony_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
         (g_val, b_val)
     };
     (nr.clamp(0.0, 1.0), ng.clamp(0.0, 1.0), nb.clamp(0.0, 1.0))
+}
+
+/// Gently pulls LSC corner magenta skin fringe (R >= G, R >= B, B > G) back past neutral hue
+/// and calms saturation by 10%, leaving warm (G >= B) skin tones completely untouched.
+#[inline]
+fn calm_magenta_fringe_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    if r < g || r < b || b <= g {
+        return (r, g, b);
+    }
+    let max_c = r;
+    let delta = max_c - g;
+    if delta < 0.015 || max_c < 0.14 || max_c > 0.96 {
+        return (r, g, b);
+    }
+    let sat = delta / max_c;
+    if sat < 0.05 || sat > 0.54 {
+        return (r, g, b);
+    }
+    let h_deg = 60.0 * ((g - b) / delta); // strictly in [-60, 0)
+    if h_deg < -52.0 {
+        return (r, g, b);
+    }
+    let w_h = smoothstep(-52.0, -30.0, h_deg) * (1.0 - smoothstep(-4.0, 0.0, h_deg));
+    let w_s = smoothstep(0.05, 0.11, sat) * (1.0 - smoothstep(0.42, 0.54, sat));
+    let w_l = smoothstep(0.14, 0.24, max_c) * (1.0 - smoothstep(0.88, 0.96, max_c));
+    let w = w_h * w_s * w_l;
+    if w <= 1e-4 {
+        return (r, g, b);
+    }
+    let new_h = h_deg + (3.0 - h_deg) * w;
+    let new_sat = sat * (1.0 - 0.10 * w);
+    let new_delta = new_sat * max_c;
+    let nr = max_c;
+    let (ng, nb) = if new_h >= 0.0 {
+        let b_val = max_c - new_delta;
+        let g_val = b_val + new_delta * (new_h / 60.0);
+        (g_val, b_val)
+    } else {
+        let g_val = max_c - new_delta;
+        let b_val = g_val + new_delta * (-new_h / 60.0);
+        (g_val, b_val)
+    };
+    (nr.clamp(0.0, 1.0), ng.clamp(0.0, 1.0), nb.clamp(0.0, 1.0))
+}
+
+/// Suppresses deep-shadow purple/magenta (R > G && B > G) and cold blue cloth cast (B > G)
+/// and tapers chroma in near-black shadows while optionally applying midtone saturation boost.
+#[inline]
+fn suppress_shadow_color_casts_srgb(
+    mut sr: f32,
+    mut sg: f32,
+    mut sb: f32,
+    sat_target: f32,
+) -> (f32, f32, f32) {
+    let y_srgb = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+    let max_s_pre = sr.max(sg).max(sb);
+    // Only true shadows (all channels low) are adjusted; bright saturated reds keep full chroma.
+    if y_srgb < 0.29 && max_s_pre < 0.34 {
+        if sr > sg && sb > sg {
+            let w_purp = (1.0 - smoothstep(0.12, 0.28, y_srgb)) * 0.82;
+            let excess = sr.min(sb) - sg;
+            sr = (sr - excess * w_purp).max(0.0);
+            sb = (sb - excess * w_purp).max(0.0);
+        } else if sb > sg {
+            let chroma_s = max_s_pre - sr.min(sg).min(sb);
+            let w_blue = (1.0 - smoothstep(0.14, 0.29, y_srgb))
+                * (1.0 - smoothstep(0.12, 0.24, chroma_s))
+                * 0.85;
+            let excess = sb - sg;
+            sb = (sb - excess * w_blue).max(0.0);
+        }
+    }
+    let y_adj = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+    let max_s_adj = sr.max(sg).max(sb);
+    let shadow_chroma = 0.28 + 0.72 * smoothstep(0.03, 0.26, max_s_adj);
+    let headroom = 1.0 - smoothstep(0.82, 0.98, max_s_adj);
+    let footroom = smoothstep(0.0, 0.06, sr.min(sg).min(sb));
+    let boost =
+        1.0 + (sat_target - 1.0) * smoothstep(0.14, 0.34, y_adj) * headroom * footroom;
+    let eff_sat = shadow_chroma * boost;
+    sr = (y_adj + (sr - y_adj) * eff_sat).clamp(0.0, 1.0);
+    sg = (y_adj + (sg - y_adj) * eff_sat).clamp(0.0, 1.0);
+    sb = (y_adj + (sb - y_adj) * eff_sat).clamp(0.0, 1.0);
+    (sr, sg, sb)
 }
 
 struct SceneStats {
@@ -1005,7 +1089,6 @@ pub fn render_fp16_bayer_with_viewfinder(
             let raw_r = wb_r * wp[0] / lsc_r;
             let raw_g = wb_g * wp[1] / lsc_g;
             let raw_b = wb_b * wp[2] / lsc_b;
-            let raw_max_sig = raw_r.max(raw_g).max(raw_b);
 
             // Daylight sensors clip Green ~1 stop before Red/Blue (producing magenta/pink fringes);
             // reconstruct any clipped Bayer channel from the unclipped pair in white-balanced space.
@@ -1100,32 +1183,9 @@ pub fn render_fp16_bayer_with_viewfinder(
                     b += (1.0 - b) * sensor_clip_t;
                 }
 
-                let mut sr = srgb_oetf(r);
-                let mut sg = srgb_oetf(g);
-                let mut sb = srgb_oetf(b);
-
-                // Gate shadow cast suppression on pre-lift raw signal so clean lifted garden colors stay vivid
-                if raw_max_sig < 0.018 {
-                    let y_srgb = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
-                    let max_s_pre = sr.max(sg).max(sb);
-                    let raw_gate = 1.0 - smoothstep(0.006, 0.018, raw_max_sig);
-                    if sr > sg && sb > sg {
-                        let w_purp = raw_gate * 0.80;
-                        let excess = sr.min(sb) - sg;
-                        sr = (sr - excess * w_purp).max(0.0);
-                        sb = (sb - excess * w_purp).max(0.0);
-                    } else if sb > sg {
-                        let chroma_s = max_s_pre - sr.min(sg).min(sb);
-                        let w_blue = raw_gate * (1.0 - smoothstep(0.12, 0.24, chroma_s)) * 0.80;
-                        sb = (sb - (sb - sg) * w_blue).max(0.0);
-                    }
-                    let shadow_chroma = 1.0 - 0.65 * raw_gate;
-                    sr = (y_srgb + (sr - y_srgb) * shadow_chroma).clamp(0.0, 1.0);
-                    sg = (y_srgb + (sg - y_srgb) * shadow_chroma).clamp(0.0, 1.0);
-                    sb = (y_srgb + (sb - y_srgb) * shadow_chroma).clamp(0.0, 1.0);
-                }
-
-                (sr, sg, sb)
+                let (sr, sg, sb) = (srgb_oetf(r), srgb_oetf(g), srgb_oetf(b));
+                let (sr, sg, sb) = calm_magenta_fringe_srgb(sr, sg, sb);
+                suppress_shadow_color_casts_srgb(sr, sg, sb, 1.0)
             } else {
                 r *= total_gain;
                 g *= total_gain;
@@ -1185,38 +1245,12 @@ pub fn render_fp16_bayer_with_viewfinder(
                     sb = hb;
                 }
 
-                let y_srgb = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
-                let max_s_pre = sr.max(sg).max(sb);
-                // Suppress deep-shadow purple/magenta (R > G && B > G) and cold blue cloth cast (B > G)
-                // Only true shadows (all channels low) are adjusted; bright saturated reds keep full chroma.
-                if y_srgb < 0.29 && max_s_pre < 0.34 {
-                    if sr > sg && sb > sg {
-                        let w_purp = (1.0 - smoothstep(0.12, 0.28, y_srgb)) * 0.82;
-                        let excess = sr.min(sb) - sg;
-                        sr = (sr - excess * w_purp).max(0.0);
-                        sb = (sb - excess * w_purp).max(0.0);
-                    } else if sb > sg {
-                        let chroma_s = max_s_pre - sr.min(sg).min(sb);
-                        let w_blue = (1.0 - smoothstep(0.14, 0.29, y_srgb))
-                            * (1.0 - smoothstep(0.12, 0.24, chroma_s))
-                            * 0.85;
-                        let excess = sb - sg;
-                        sb = (sb - excess * w_blue).max(0.0);
-                    }
-                }
-                let y_adj = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
-                let max_s_adj = sr.max(sg).max(sb);
-                let shadow_chroma = 0.28 + 0.72 * smoothstep(0.03, 0.26, max_s_adj);
-                let sat_target = if vf_colour_active { 1.0 } else { SAT_BOOST };
-                let headroom = 1.0 - smoothstep(0.82, 0.98, max_s_adj);
-                let footroom = smoothstep(0.0, 0.06, sr.min(sg).min(sb));
-                let boost =
-                    1.0 + (sat_target - 1.0) * smoothstep(0.14, 0.34, y_adj) * headroom * footroom;
-                let eff_sat = shadow_chroma * boost;
-                sr = (y_adj + (sr - y_adj) * eff_sat).clamp(0.0, 1.0);
-                sg = (y_adj + (sg - y_adj) * eff_sat).clamp(0.0, 1.0);
-                sb = (y_adj + (sb - y_adj) * eff_sat).clamp(0.0, 1.0);
-                (sr, sg, sb)
+                suppress_shadow_color_casts_srgb(
+                    sr,
+                    sg,
+                    sb,
+                    if vf_colour_active { 1.0 } else { SAT_BOOST },
+                )
             };
 
             let idx = y * width + x;
@@ -2504,6 +2538,280 @@ mod tests {
             out_b[skin_idx] <= 246,
             "fallback skin R clipped: {}",
             out_b[skin_idx]
+        );
+    }
+
+    #[test]
+    fn parallax_warm_frame_over_cool_sky_does_not_tint_neutral_truck_cyan() {
+        let (w, h) = (128usize, 128usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let (r, g, b) = if y < 26 {
+                    // Wide warm brown foreground bar (shifted down due to 3D parallax in RAW)
+                    (0.14, 0.07, 0.03)
+                } else if (44..68).contains(&y) && (20..48).contains(&x) {
+                    // Neutral shaded truck patch
+                    (0.22, 0.22, 0.22)
+                } else if y < 76 {
+                    // Bright sky
+                    (0.78, 0.78, 0.78)
+                } else {
+                    // Golden-lit warm fence
+                    (0.32, 0.20, 0.10)
+                };
+                let v = match cfa_channel(0, x, y) {
+                    0 => r,
+                    1 | 2 => g,
+                    _ => b,
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+
+        let (vf_w, vf_h) = (64usize, 64usize);
+        let mut vf_rgba = vec![255u8; vf_w * vf_h * 4];
+        for vy in 0..vf_h {
+            let y = vy * h / vf_h;
+            for vx in 0..vf_w {
+                let x = vx * w / vf_w;
+                let (r, g, b) = if vy < 6 {
+                    // Bar ends at y=12 in VF, so y=12..26 pairs warm RAW bar with cool blue VF sky
+                    (112, 82, 56)
+                } else if (44..68).contains(&y) && (20..48).contains(&x) {
+                    (156, 156, 156)
+                } else if y < 76 {
+                    (205, 228, 248)
+                } else {
+                    (182, 138, 92)
+                };
+                let idx = (vy * vf_w + vx) * 4;
+                vf_rgba[idx] = r;
+                vf_rgba[idx + 1] = g;
+                vf_rgba[idx + 2] = b;
+            }
+        }
+
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        let vf = ViewfinderRef {
+            rgba: &vf_rgba,
+            width: vf_w,
+            height: vf_h,
+            match_tone: true,
+        };
+        let (_, _, report) = render_fp16_bayer_with_viewfinder(
+            &raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, Some(vf), &mut out,
+        )
+        .unwrap();
+
+        let truck = (56 * w + 34) * 4;
+        let (tr, tg, tb) = (out[truck], out[truck + 1], out[truck + 2]);
+        assert!(
+            (tb as i32 - tr as i32).abs() <= 12,
+            "neutral truck tinted cyan: ({tr},{tg},{tb}), report={report}"
+        );
+    }
+
+    #[test]
+    fn milky_hazed_viewfinder_floor_preserves_dark_cabin_contrast_and_sun_shade_separation() {
+        let (w, h) = (128usize, 128usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let v = if y < 52 {
+                    0.78
+                } else if y < 88 {
+                    if x < 64 { 0.085 } else { 0.24 }
+                } else {
+                    0.010
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+
+        let (vf_w, vf_h) = (64usize, 64usize);
+        let mut vf_rgba = vec![255u8; vf_w * vf_h * 4];
+        for vy in 0..vf_h {
+            let y = vy * h / vf_h;
+            for vx in 0..vf_w {
+                let x = vx * w / vf_w;
+                let (r, g, b) = if y < 52 {
+                    (220, 225, 232)
+                } else if y < 88 {
+                    if x < 64 {
+                        (140, 138, 134)
+                    } else {
+                        (145, 143, 138)
+                    }
+                } else {
+                    (58, 56, 55)
+                };
+                let idx = (vy * vf_w + vx) * 4;
+                vf_rgba[idx] = r;
+                vf_rgba[idx + 1] = g;
+                vf_rgba[idx + 2] = b;
+            }
+        }
+
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        let vf = ViewfinderRef {
+            rgba: &vf_rgba,
+            width: vf_w,
+            height: vf_h,
+            match_tone: true,
+        };
+        let (_, _, report) = render_fp16_bayer_with_viewfinder(
+            &raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, Some(vf), &mut out,
+        )
+        .unwrap();
+
+        let indoor_idx = (108 * w + 64) * 4;
+        let indoor_y = luma709(out[indoor_idx], out[indoor_idx + 1], out[indoor_idx + 2]);
+        let shaded_idx = (70 * w + 32) * 4;
+        let shaded_y = luma709(out[shaded_idx], out[shaded_idx + 1], out[shaded_idx + 2]);
+        let sunlit_idx = (70 * w + 96) * 4;
+        let sunlit_y = luma709(out[sunlit_idx], out[sunlit_idx + 1], out[sunlit_idx + 2]);
+        assert!(
+            indoor_y <= 46.0,
+            "indoor frame stayed milky: Y={indoor_y:.1}, report={report}"
+        );
+        assert!(
+            sunlit_y - shaded_y >= 15.0,
+            "sun/shade flattened: shaded={shaded_y:.1}, sunlit={sunlit_y:.1}, report={report}"
+        );
+    }
+
+    #[test]
+    fn viewfinder_tone_branch_suppresses_blue_shadow_cast_and_magenta_skin_fringe() {
+        let (w, h) = (128usize, 128usize);
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let y = i / w;
+                let (r, g, b) = if y < 64 {
+                    (0.26, 0.26, 0.26)
+                } else if x < 64 {
+                    // Dark pants with cold blue cast above raw 0.018
+                    (0.019, 0.021, 0.033)
+                } else {
+                    // Corner skin patch with LSC magenta fringe (B > G)
+                    (0.20, 0.12, 0.15)
+                };
+                let v = match cfa_channel(0, x, y) {
+                    0 => r,
+                    1 | 2 => g,
+                    _ => b,
+                };
+                f32_to_f16_simple(v)
+            })
+            .collect();
+
+        let (vf_w, vf_h) = (64usize, 64usize);
+        let mut vf_rgba = vec![255u8; vf_w * vf_h * 4];
+        for vy in 0..vf_h {
+            let y = vy * h / vf_h;
+            for vx in 0..vf_w {
+                let x = vx * w / vf_w;
+                let (r, g, b) = if y < 64 {
+                    (175, 175, 175)
+                } else if x < 64 {
+                    (16, 17, 24)
+                } else {
+                    (150, 106, 124)
+                };
+                let idx = (vy * vf_w + vx) * 4;
+                vf_rgba[idx] = r;
+                vf_rgba[idx + 1] = g;
+                vf_rgba[idx + 2] = b;
+            }
+        }
+
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        let vf = ViewfinderRef {
+            rgba: &vf_rgba,
+            width: vf_w,
+            height: vf_h,
+            match_tone: true,
+        };
+        let (_, _, report) = render_fp16_bayer_with_viewfinder(
+            &raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, Some(vf), &mut out,
+        )
+        .unwrap();
+
+        let pants = (96 * w + 32) * 4;
+        let (pr, pg, pb) = (out[pants], out[pants + 1], out[pants + 2]);
+        assert!(
+            pb as i32 - pg as i32 <= 5,
+            "dark pants blue cast remained: ({pr},{pg},{pb}), report={report}"
+        );
+
+        let skin = (96 * w + 96) * 4;
+        let (sr, sg, sb) = (out[skin], out[skin + 1], out[skin + 2]);
+        assert!(
+            sb as i32 <= sg as i32 + 4,
+            "corner magenta skin fringe remained: ({sr},{sg},{sb}), report={report}"
+        );
+    }
+
+    #[test]
+    fn large_handheld_shift_still_aligns_smoothly_without_dropping_to_fallback() {
+        let (w, h) = (128usize, 128usize);
+        let scene_val = |x: i32, y: i32| -> f32 {
+            let x = x.clamp(0, (w - 1) as i32);
+            let y = y.clamp(0, (h - 1) as i32);
+            match (x < 40, x < 88, y < 44, y < 84) {
+                (true, _, true, _) => 0.80,
+                (false, true, true, _) => 0.22,
+                (false, false, true, _) => 0.55,
+                (true, _, false, true) => 0.14,
+                (false, true, false, true) => 0.68,
+                (false, false, false, true) => 0.08,
+                (true, _, false, false) => 0.36,
+                (false, true, false, false) => 0.05,
+                _ => 0.45,
+            }
+        };
+
+        let raw: Vec<u16> = (0..w * h)
+            .map(|i| f32_to_f16_simple(scene_val((i % w) as i32, (i / w) as i32)))
+            .collect();
+
+        // Shift viewfinder by ~17.2% horizontally (+11px in 64x64 = +22px in 128x128)
+        let (vf_w, vf_h) = (64usize, 64usize);
+        let mut vf_rgba = vec![255u8; vf_w * vf_h * 4];
+        for vy in 0..vf_h {
+            let sy = (vy as i32) * 2 - 14;
+            for vx in 0..vf_w {
+                let sx = (vx as i32) * 2 - 22;
+                let v = srgb_oetf(scene_val(sx, sy));
+                let c = (v * 255.0 + 0.5) as u8;
+                let idx = (vy * vf_w + vx) * 4;
+                vf_rgba[idx] = c;
+                vf_rgba[idx + 1] = c;
+                vf_rgba[idx + 2] = c;
+            }
+        }
+
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut out = vec![0u8; w * h * 4];
+        let vf = ViewfinderRef {
+            rgba: &vf_rgba,
+            width: vf_w,
+            height: vf_h,
+            match_tone: true,
+        };
+        let (_, _, report) = render_fp16_bayer_with_viewfinder(
+            &raw, w, h, 0, 0, false, [1.0; 3], None, identity, identity, Some(vf), &mut out,
+        )
+        .unwrap();
+        assert!(
+            report.contains("VF tone+colour"),
+            "large 17% shift dropped out of VF alignment: report={report}"
         );
     }
 }

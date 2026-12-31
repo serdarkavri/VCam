@@ -7,21 +7,21 @@ const SAMPLES: usize = 8;
 const LEAST_SCALE: f64 = 0.75;
 const MOST_SCALE: f64 = 1.40;
 const SCALE_STEPS: usize = 15;
-const MOST_SHIFT: isize = 3;
+const MOST_SHIFT: isize = 5;
 
 const LEAST_OVERLAP: f64 = 0.35;
 const MIN_OVERLAP: usize = 30;
-const LEAST_FINE_CORR: f64 = 0.70;
+const LEAST_FINE_CORR: f64 = 0.64;
 const LEAST_MARGIN: f64 = 0.04;
-const SYMMETRY_FINE_CORR: f64 = 0.72;
+const SYMMETRY_FINE_CORR: f64 = 0.68;
 
 const EDGE_STEP: f64 = 0.15;
-const NEUTRAL_SPREAD: f64 = 0.12;
+const NEUTRAL_SPREAD: f64 = 0.09;
 const GAIN_OUTLIER: f64 = 0.06;
 const MATRIX_OUTLIER: f64 = 2.4;
-const RIDGE: f64 = 0.04;
-const MOST_LOG_GAIN: f64 = 0.50;
-const MAX_MATRIX_CHANGE: f64 = 0.18;
+const RIDGE: f64 = 0.10;
+const MOST_LOG_GAIN: f64 = 0.46;
+const MAX_MATRIX_CHANGE: f64 = 0.08;
 const LEAST_CHANGE: f64 = 0.008;
 
 const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
@@ -94,7 +94,7 @@ impl SpatialToneGrid {
         let inv_w = 1.0 / w_sum;
         let lg_px = sum_lg * inv_w;
         let base_log_y_px = sum_base * inv_w;
-        let detail = ((pixel_log_y - base_log_y_px) * 0.08).clamp(-0.12, 0.12);
+        let detail = ((pixel_log_y - base_log_y_px) * 0.18).clamp(-0.24, 0.24);
         (lg_px + detail).exp()
     }
 }
@@ -636,6 +636,17 @@ fn collect_pairs(
     if photo.across < 3 || photo.down < 3 {
         return pairs;
     }
+
+    struct Candidate {
+        i: usize,
+        prgb: [f32; 3],
+        srgb: [f32; 3],
+        py: f32,
+        sy: f32,
+        log_r: f64,
+        log_v: f64,
+    }
+    let mut cands: Vec<Candidate> = Vec::new();
     for cy in 1..(photo.down - 1) {
         for cx in 1..(photo.across - 1) {
             let i = cy * photo.across + cx;
@@ -653,38 +664,81 @@ fn collect_pairs(
             if srgb[0] <= 1e-5 || srgb[1] <= 1e-5 || srgb[2] <= 1e-5 || sy <= 1e-5 {
                 continue;
             }
-            let own = photo.y[i].ln();
-            let mut step = 0.0f64;
-            for j in [i - 1, i + 1, i - photo.across, i + photo.across] {
-                let other = if photo.y[j] >= raw_dark_floor {
-                    (photo.y[j].ln() - own).abs() as f64
-                } else {
-                    1.0
-                };
-                step = step.max(other);
-            }
-            let py = photo.y[i] as f64;
-            let syd = sy as f64;
-            let x = [
-                prgb[0] as f64 / py,
-                prgb[1] as f64 / py,
-                prgb[2] as f64 / py,
-            ];
-            let y = [
-                srgb[0] as f64 / syd,
-                srgb[1] as f64 / syd,
-                srgb[2] as f64 / syd,
-            ];
-            let mut spread = 0.0f64;
-            for c in 0..3 {
-                spread += (y[c] - 1.0) * (y[c] - 1.0);
-            }
-            spread = (spread / 3.0).sqrt() / NEUTRAL_SPREAD;
-            pairs.photo.push(x);
-            pairs.shown.push(y);
-            pairs.weight.push(1.0 / (1.0 + (step / EDGE_STEP) * (step / EDGE_STEP)));
-            pairs.neutral.push(1.0 / (1.0 + spread * spread));
+            cands.push(Candidate {
+                i,
+                prgb,
+                srgb,
+                py: photo.y[i],
+                sy,
+                log_r: (photo.y[i] as f64).ln(),
+                log_v: (sy as f64).ln(),
+            });
         }
+    }
+    if cands.is_empty() {
+        return pairs;
+    }
+
+    let n = cands.len() as f64;
+    let mean_raw = cands.iter().map(|c| c.log_r).sum::<f64>() / n;
+    let var_raw = cands
+        .iter()
+        .map(|c| (c.log_r - mean_raw) * (c.log_r - mean_raw))
+        .sum::<f64>()
+        / n;
+    let std_raw = var_raw.sqrt().max(0.25);
+    let mean_vf = cands.iter().map(|c| c.log_v).sum::<f64>() / n;
+    let var_vf = cands
+        .iter()
+        .map(|c| (c.log_v - mean_vf) * (c.log_v - mean_vf))
+        .sum::<f64>()
+        / n;
+    let std_vf = var_vf.sqrt().max(0.25);
+
+    for cand in &cands {
+        let z_raw = (cand.log_r - mean_raw) / std_raw;
+        let z_vf = (cand.log_v - mean_vf) / std_vf;
+        let dz = (z_raw - z_vf).abs();
+        // Reject 3D parallax mismatches (e.g. warm foreground window bar over cool blue sky)
+        if dz > 0.70 {
+            continue;
+        }
+        let parallax_w = 1.0 / (1.0 + (dz / 0.35) * (dz / 0.35));
+
+        let i = cand.i;
+        let own = cand.py.ln();
+        let mut step = 0.0f64;
+        for j in [i - 1, i + 1, i - photo.across, i + photo.across] {
+            let other = if photo.y[j] >= raw_dark_floor {
+                (photo.y[j].ln() - own).abs() as f64
+            } else {
+                1.0
+            };
+            step = step.max(other);
+        }
+        let py = cand.py as f64;
+        let syd = cand.sy as f64;
+        let x = [
+            cand.prgb[0] as f64 / py,
+            cand.prgb[1] as f64 / py,
+            cand.prgb[2] as f64 / py,
+        ];
+        let y = [
+            cand.srgb[0] as f64 / syd,
+            cand.srgb[1] as f64 / syd,
+            cand.srgb[2] as f64 / syd,
+        ];
+        let mut spread = 0.0f64;
+        for c in 0..3 {
+            spread += (y[c] - 1.0) * (y[c] - 1.0);
+        }
+        spread = (spread / 3.0).sqrt() / NEUTRAL_SPREAD;
+        pairs.photo.push(x);
+        pairs.shown.push(y);
+        pairs.weight.push(
+            parallax_w / (1.0 + (step / EDGE_STEP) * (step / EDGE_STEP)),
+        );
+        pairs.neutral.push(1.0 / (1.0 + spread * spread));
     }
     pairs
 }
@@ -873,6 +927,7 @@ fn build_spatial_tone_grid(
     raw_fine: &Grid,
     vf_fine: &Grid,
     colour_matrix: Option<[f32; 9]>,
+    blend: f32,
 ) -> Option<(SpatialToneGrid, f32, f32)> {
     let gw = raw_fine.across;
     let gh = raw_fine.down;
@@ -898,9 +953,10 @@ fn build_spatial_tone_grid(
 
     let mut y_vf_opt = vec![None; n];
     let mut clip_vf = vec![0.0f32; n];
-    let mut lg_samples: Vec<(f32, f32)> = Vec::with_capacity(n);
-    let mut raw_logs: Vec<f32> = Vec::with_capacity(n);
-    let mut vf_logs: Vec<f32> = Vec::with_capacity(n);
+    let mut raw_ys: Vec<f32> = Vec::with_capacity(n);
+    let mut vf_ys: Vec<f32> = Vec::with_capacity(n);
+    let mut lg_0_sum = 0.0f32;
+    let mut lg_0_wsum = 0.0f32;
     let mut clipped_raw_ys: Vec<f32> = Vec::new();
 
     for cy in 0..gh {
@@ -918,17 +974,71 @@ fn build_spatial_tone_grid(
             if vf_clip > 0.05 {
                 clipped_raw_ys.push(y_raw[i]);
             }
-            let y_target = if y_vf > 0.70 {
+            raw_ys.push(y_raw[i]);
+            vf_ys.push(y_vf);
+            let y_target_0 = if y_vf > 0.70 {
                 0.70 + 0.15 * (y_vf - 0.70) / (0.30 + (y_vf - 0.70))
             } else {
                 y_vf.max(1e-4)
             };
-            let lg = (y_target / y_raw[i]).ln();
-            let w = if vf_clip > 0.35 { 0.25 } else { 1.0 };
-            lg_samples.push((lg, w));
-            raw_logs.push(log_y_raw[i]);
-            vf_logs.push(y_vf.max(1e-4).ln());
+            let lg_0 = (y_target_0 / y_raw[i]).ln();
+            let w_0 = if vf_clip > 0.35 { 0.25 } else { 1.0 };
+            lg_0_sum += lg_0 * w_0;
+            lg_0_wsum += w_0;
         }
+    }
+
+    let count = raw_ys.len();
+    if count < MIN_OVERLAP {
+        return None;
+    }
+
+    let lg_mean_0 = if lg_0_wsum > 1e-6 {
+        (lg_0_sum / lg_0_wsum).clamp(-1.2, 2.2)
+    } else {
+        0.0
+    };
+
+    // Strip milky preview haze pedestal so dark interiors stay anchored instead of turning grey
+    raw_ys.sort_by(|a, b| a.total_cmp(b));
+    vf_ys.sort_by(|a, b| a.total_cmp(b));
+    let p02_idx = ((count as f32 * 0.02) as usize).min(count - 1);
+    let raw_p02 = raw_ys[p02_idx];
+    let vf_p02 = vf_ys[p02_idx];
+    let expected_vf_p02 = raw_p02 * lg_mean_0.exp();
+    let vf_pedestal = if vf_p02 > 0.008 && vf_p02 < 0.055 && expected_vf_p02 < vf_p02 * 0.78 {
+        ((vf_p02 - expected_vf_p02) * 0.82).clamp(0.0, 0.036)
+    } else {
+        0.0
+    };
+
+    let mut y_vf_clean = vec![0.0f32; n];
+    let mut vf_log_grid = vec![0.0f32; n];
+    let mut lg_samples: Vec<(f32, f32)> = Vec::with_capacity(count);
+    let mut raw_logs: Vec<f32> = Vec::with_capacity(count);
+    let mut vf_logs: Vec<f32> = Vec::with_capacity(count);
+
+    for i in 0..n {
+        let Some(y_vf) = y_vf_opt[i] else {
+            continue;
+        };
+        let cleaned = (y_vf - vf_pedestal).max(y_vf * 0.28);
+        y_vf_clean[i] = cleaned;
+        let vf_l = cleaned.max(1e-4).ln();
+        vf_log_grid[i] = vf_l;
+        if y_raw[i] < 1e-4 {
+            continue;
+        }
+        let y_target = if cleaned > 0.70 {
+            0.70 + 0.15 * (cleaned - 0.70) / (0.30 + (cleaned - 0.70))
+        } else {
+            cleaned.max(1e-4)
+        };
+        let lg = (y_target / y_raw[i]).ln();
+        let w = if clip_vf[i] > 0.35 { 0.25 } else { 1.0 };
+        lg_samples.push((lg, w));
+        raw_logs.push(log_y_raw[i]);
+        vf_logs.push(vf_l);
     }
 
     let lg_wsum: f32 = lg_samples.iter().map(|(_, w)| *w).sum();
@@ -938,10 +1048,6 @@ fn build_spatial_tone_grid(
         0.0
     };
     let lg_global = weighted_median(&mut lg_samples)?.clamp(-1.2, 2.2);
-    let count = raw_logs.len();
-    if count < MIN_OVERLAP {
-        return None;
-    }
 
     let mean_raw = raw_logs.iter().sum::<f32>() / count as f32;
     let var_raw = raw_logs.iter().map(|v| (v - mean_raw) * (v - mean_raw)).sum::<f32>() / count as f32;
@@ -963,64 +1069,101 @@ fn build_spatial_tone_grid(
     let mut den_conf = vec![0.0f32; n];
     let mut total_conf = 0.0f32;
 
-    for i in 0..n {
-        let Some(y_vf) = y_vf_opt[i] else {
-            continue;
-        };
-        if y_raw[i] < 1e-4 {
-            continue;
-        }
-        let y_target = if y_vf > 0.70 {
-            0.70 + 0.15 * (y_vf - 0.70) / (0.30 + (y_vf - 0.70))
-        } else {
-            y_vf.max(1e-4)
-        };
-        let lg_unclipped = (y_target / y_raw[i]).ln();
-        let lg_raw = if let Some(peak) = raw_clip_peak {
-            let clip_t = smoothstep(0.05, 0.45, clip_vf[i]);
-            if clip_t > 0.0 {
-                let lg_clip = (0.775 / peak).ln();
-                lg_unclipped * (1.0 - clip_t) + lg_clip * clip_t
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let i = gy * gw + gx;
+            if y_vf_opt[i].is_none() || y_raw[i] < 1e-4 {
+                continue;
+            }
+            let cleaned = y_vf_clean[i];
+            let y_target = if cleaned > 0.70 {
+                0.70 + 0.15 * (cleaned - 0.70) / (0.30 + (cleaned - 0.70))
+            } else {
+                cleaned.max(1e-4)
+            };
+            let lg_unclipped = (y_target / y_raw[i]).ln();
+            let lg_raw = if let Some(peak) = raw_clip_peak {
+                let clip_t = smoothstep(0.05, 0.45, clip_vf[i]);
+                if clip_t > 0.0 {
+                    let lg_clip = (0.775 / peak).ln();
+                    lg_unclipped * (1.0 - clip_t) + lg_clip * clip_t
+                } else {
+                    lg_unclipped
+                }
             } else {
                 lg_unclipped
+            };
+
+            let vf_log_i = vf_log_grid[i];
+            let z_raw = (log_y_raw[i] - mean_raw) / std_raw;
+            let z_vf = (vf_log_i - mean_vf) / std_vf;
+            let dz = (z_raw - z_vf).abs();
+
+            // Reject moved/occluded objects (e.g. dark branch in RAW over bright VF sky)
+            let mut conf = if clip_vf[i] > 0.35 && y_raw[i] > 0.55 {
+                0.85
+            } else if dz > 0.95 && (lg_raw - lg_global).abs() > 0.45 {
+                0.0
+            } else {
+                let t = dz / 0.85;
+                1.0 / (1.0 + t * t * t * t)
+            };
+
+            // Local 3x3 structural agreement curbs parallax halos and flattened macro seams
+            if conf > 0.0 {
+                let mut sum_nbr_raw = 0.0f32;
+                let mut sum_nbr_vf = 0.0f32;
+                let mut nbr_n = 0.0f32;
+                for dy in -1isize..=1 {
+                    let ny = gy as isize + dy;
+                    if ny < 0 || ny >= gh as isize {
+                        continue;
+                    }
+                    for dx in -1isize..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = gx as isize + dx;
+                        if nx < 0 || nx >= gw as isize {
+                            continue;
+                        }
+                        let ni = ny as usize * gw + nx as usize;
+                        if y_vf_opt[ni].is_some() && y_raw[ni] >= 1e-4 {
+                            sum_nbr_raw += log_y_raw[ni];
+                            sum_nbr_vf += vf_log_grid[ni];
+                            nbr_n += 1.0;
+                        }
+                    }
+                }
+                if nbr_n > 0.0 {
+                    let nbr_raw = sum_nbr_raw / nbr_n;
+                    let nbr_vf = sum_nbr_vf / nbr_n;
+                    let d_struct = ((log_y_raw[i] - nbr_raw) - (vf_log_i - nbr_vf)).abs();
+                    let t_s = d_struct / 0.35;
+                    conf *= 1.0 / (1.0 + t_s * t_s * t_s * t_s);
+                }
             }
-        } else {
-            lg_unclipped
-        };
 
-        let z_raw = (log_y_raw[i] - mean_raw) / std_raw;
-        let z_vf = (y_vf.max(1e-4).ln() - mean_vf) / std_vf;
-        let dz = (z_raw - z_vf).abs();
-
-        // Reject moved/occluded objects (e.g. dark branch in RAW over bright VF sky)
-        let conf = if clip_vf[i] > 0.35 && y_raw[i] > 0.55 {
-            0.85
-        } else if dz > 1.2 && (lg_raw - lg_global).abs() > 0.6 {
-            0.0
-        } else {
-            let t = dz / 0.85;
-            1.0 / (1.0 + t * t * t * t)
-        };
-
-        let dark_taper = smoothstep(0.0003, 0.0025, y_raw[i]);
-        let lg_max = lg_global + 1.95 * dark_taper;
-        let lg_min = lg_global - 1.45;
-        let lg_clamped = lg_raw.clamp(lg_min, lg_max);
-        num_lg[i] = conf * lg_clamped;
-        den_conf[i] = conf;
-        total_conf += conf;
+            let dark_taper = smoothstep(0.0003, 0.0025, y_raw[i]);
+            let lg_max = lg_global + 1.95 * dark_taper;
+            let lg_min = lg_global - 1.45;
+            let lg_clamped = lg_raw.clamp(lg_min, lg_max);
+            num_lg[i] = conf * lg_clamped;
+            den_conf[i] = conf;
+            total_conf += conf;
+        }
     }
 
     if total_conf <= 1.0 {
         return None;
     }
 
-    // 6 passes of RAW-guided joint-bilateral grid inpainting/smoothing
+    // 8 passes of RAW-guided joint-bilateral grid inpainting/smoothing
     const KERNEL: [f32; 9] = [1.0, 2.0, 1.0, 2.0, 4.0, 2.0, 1.0, 2.0, 1.0];
     const INV_2_SIGMA_SQ: f32 = 1.0 / (2.0 * 0.38 * 0.38);
     let mut next_num = vec![0.0f32; n];
     let mut next_den = vec![0.0f32; n];
-    for _ in 0..6 {
+    for _ in 0..8 {
         for gy in 0..gh {
             for gx in 0..gw {
                 let ci = gy * gw + gx;
@@ -1065,9 +1208,12 @@ fn build_spatial_tone_grid(
         } else {
             lg_mean
         };
-        lg_grid[i] = lg;
-        min_lg = min_lg.min(lg);
-        max_lg = max_lg.max(lg);
+        let delta = (lg - lg_mean).clamp(-1.10, 1.22);
+        let damped = lg_mean + 0.74 * delta;
+        let final_lg = lg_mean + blend * (damped - lg_mean);
+        lg_grid[i] = final_lg;
+        min_lg = min_lg.min(final_lg);
+        max_lg = max_lg.max(final_lg);
     }
 
     Some((
@@ -1184,6 +1330,7 @@ pub fn fit_viewfinder(
         return None;
     }
 
+    let blend = smoothstep(0.62, 0.80, fine.correlation as f32);
     let p = fine.placement;
     let pairs = collect_pairs(p, &frames, &raw_fine, &vf_fine, raw_dark_floor);
     let mut matrix_opt: Option<[f32; 9]> = None;
@@ -1205,10 +1352,17 @@ pub fn fit_viewfinder(
             (gains, err_gains, "wb")
         };
         if err_after < err_before && largest_change(&chosen, &identity) >= LEAST_CHANGE {
+            let bf = blend as f64;
             matrix_opt = Some([
-                chosen[0][0] as f32, chosen[0][1] as f32, chosen[0][2] as f32,
-                chosen[1][0] as f32, chosen[1][1] as f32, chosen[1][2] as f32,
-                chosen[2][0] as f32, chosen[2][1] as f32, chosen[2][2] as f32,
+                (1.0 + bf * (chosen[0][0] - 1.0)) as f32,
+                (bf * chosen[0][1]) as f32,
+                (bf * chosen[0][2]) as f32,
+                (bf * chosen[1][0]) as f32,
+                (1.0 + bf * (chosen[1][1] - 1.0)) as f32,
+                (bf * chosen[1][2]) as f32,
+                (bf * chosen[2][0]) as f32,
+                (bf * chosen[2][1]) as f32,
+                (1.0 + bf * (chosen[2][2] - 1.0)) as f32,
             ]);
             mat_desc = format!("{kind} ({}p err {err_before:.3}->{err_after:.3})", pairs.photo.len());
         } else {
@@ -1218,7 +1372,7 @@ pub fn fit_viewfinder(
 
     let (tone_grid, tone_desc) = if vf.match_tone {
         if let Some((grid, min_lg, max_lg)) =
-            build_spatial_tone_grid(p, &frames, &raw_fine, &vf_fine, matrix_opt)
+            build_spatial_tone_grid(p, &frames, &raw_fine, &vf_fine, matrix_opt, blend)
         {
             let min_ev = min_lg * std::f32::consts::LOG2_E;
             let max_ev = max_lg * std::f32::consts::LOG2_E;
@@ -1238,8 +1392,13 @@ pub fn fit_viewfinder(
         return None;
     };
 
+    let blend_desc = if blend < 0.99 {
+        format!(" b={blend:.2}")
+    } else {
+        String::new()
+    };
     let report = format!(
-        "{mode_tag} turn {}{} scale {:.2} corr {:.3} {mat_desc} {tone_desc}",
+        "{mode_tag} turn {}{} scale {:.2} corr {:.3}{blend_desc} {mat_desc} {tone_desc}",
         p.turn * 90,
         if p.mirror { "M" } else { "" },
         p.scale,

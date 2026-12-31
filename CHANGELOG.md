@@ -2,6 +2,15 @@
 
 Vcam is a fork of GrapheneOS Camera (upstream version 95). Newest entry on top.
 
+## v1.36.10
+
+Rust RAW render motoru v0.6.1, `:npu-denoise` ve `NightCapturer` kararlılık güncellemesi: `v1.36.9` S25 Ultra testlerinde (`190153`, `084438`, `084506`, `084517`) görülen koyu örme kumaşta sarı/mavi NPU karo artefaktları, deklanşör sonrası 2,2 sn gecikme/yeniden pozlama kayması, 3B paralaks kaynaklı camgöbeği beyaz kayması, sütlü sisli vizör tabanı / düzleşmiş güneş-gölge ayrımı ve koyu gölgede mavi/macenta ton sapmaları giderildi. S25 Ultra cihaz doğrulaması bekliyor.
+
+- **NPU koyu kumaş karo koruması (`NpuDenoiser.java`):** `nafnet_sidd_width32_fp16.tflite` (QNN HTP FP16) çıktısındaki `NaN`/`Inf` ve `[0,1]` dışı değerler temizlenir; `32×32` alt bloklarda (bilineer `8×8` harita) sarı/mavi DC renk kayması düşülür ve koyu yüksek enerjili/sapmalı bloklarda (`inY < 0.16 && (mad > 0.055 || maxDc > 0.015)`) güç yumuşakça kısılır. Luma ve kroma değişimi parlaklık orantılı sınırlandı (`maxLuma = min(MAX_LUMA_DELTA, 0.16*sy + 0.004)`, `maxChroma = min(0.028, 0.18*sy + 0.004)`).
+- **Düşük gecikmeli burst ve vizör pozlama kilidi (`NightCapturer.kt`):** `rustRender` açıkken (`vcamPlus` kapalı olsa bile) `lowLatency` etkinleşir; ~1,2 sn CameraX bırakma beklemesi kalkar ve vizörün parlak pencere korumalı `previewExposure` değeri korunarak yeniden pozlama kayması (`084506` → `084517`) engellenir. `expectedWaitMs` süresi `shot.lowLatency` ile `QUICK_CAMERA_SWAP_MS` kullanır.
+- **Paralaks korumalı renk matrisi ve yumuşak geçiş (`vcam-render/rust/src/viewfinder.rs`):** `collect_pairs` standartlaştırılmış log-parlaklık paralaks kontrolü (`dz > 0.70` ret, `(dz / 0.35)^2` ağırlık) ekler; yakın pencere direğinin mavi gökyüzüyle eşleşip nötr beyaz kamyonu camgöbeğine çekmesi önlenir. `MOST_SHIFT = 5`, `LEAST_FINE_CORR = 0.64`, `SYMMETRY_FINE_CORR = 0.68`, `NEUTRAL_SPREAD = 0.09`, `RIDGE = 0.10`, `MOST_LOG_GAIN = 0.46`, `MAX_MATRIX_CHANGE = 0.08`; korelasyon `0.62..0.80` aralığında `blend` çarpanı matrisi birim matrise, ton ızgarasını `lg_mean` ortalamasına yumuşakça söndürür.
+- **Sütlü sis tabanı, makro kontrast ve gölge renk temizliği (`viewfinder.rs`, `lib.rs`):** `build_spatial_tone_grid` 2. yüzdelik `vf_pedestal` sis tabanını çıkarır, `3×3` yerel yapısal uyum (`d_struct`) ve 8 geçişli RAW kenar kilitli bilateral düzeltme uygular, makro HDR farklarını `0.74` oranında (`-1.10..+1.22`) dengeler ve `gain_at` yerel detayını `0.18` (`-0.24..+0.24`) seviyesine çıkarır. `vf_tone_grid` ve yedek hat ortak `suppress_shadow_color_casts_srgb` ve `calm_magenta_fringe_srgb` yardımcılarını kullanır; koyu pantolon mavi kayması ve köşe LSC macenta cilt saçağı sıcak ciltlere (`G >= B`) dokunmadan temizlenir.
+
 ## v1.36.9
 
 Rust RAW render motoru v0.6.0: `v1.36.8` S25 Ultra testlerinde (`170044`, `170100`, `170234`) görülen patlamış beyaz gökyüzü, ezilmiş gölgeli bahçe ve siyah montlu selfiede aşırı pozlanan/kırmızı kırpılan yüz hataları, kör global yüzdelik yerine **16-bit vizör kılavuzlu uzamsal HDR ton + doğrusal renk mimarisi** ile giderildi. S25 Ultra cihaz doğrulaması bekliyor.

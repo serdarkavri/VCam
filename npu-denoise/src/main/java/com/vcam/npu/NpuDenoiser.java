@@ -392,6 +392,13 @@ public final class NpuDenoiser {
         byte[] source = new byte[TILE * ch];
         byte[] row = new byte[TILE * ch];
         final int plane = TILE * TILE;
+        final int SUB = 32;
+        final int GRID = TILE / SUB;
+        final float invSub = 1f / (SUB * SUB);
+        final float[] dcR = new float[GRID * GRID];
+        final float[] dcG = new float[GRID * GRID];
+        final float[] dcB = new float[GRID * GRID];
+        final float[] subAtten = new float[GRID * GRID];
         int tiles = 0, skipped = 0;
         for (int iy = 0; iy < ny; iy++) {
             int y0 = ys[iy];
@@ -418,6 +425,60 @@ public final class NpuDenoiser {
                 interpreter.run(inputBytes, outputBytes);
                 output.clear();
                 output.get(out);
+                // Guard against QNN HTP FP16 NaN/Inf/out-of-range spikes before blending
+                for (int k = 0; k < 3 * plane; k++) {
+                    float v = out[k];
+                    if (Float.isNaN(v) || Float.isInfinite(v)) {
+                        out[k] = in[k];
+                    } else if (v < 0f) {
+                        out[k] = 0f;
+                    } else if (v > 1f) {
+                        out[k] = 1f;
+                    }
+                }
+                // Measure 32x32 sub-block DC tint drift and dark periodic-fabric hallucinations
+                for (int gy = 0; gy < GRID; gy++) {
+                    int sy0 = gy * SUB;
+                    for (int gx = 0; gx < GRID; gx++) {
+                        int sx0 = gx * SUB;
+                        float sumDr = 0f, sumDg = 0f, sumDb = 0f, sumInY = 0f, sumMad = 0f;
+                        for (int yy = sy0; yy < sy0 + SUB; yy++) {
+                            int rowOff = yy * TILE;
+                            for (int xx = sx0; xx < sx0 + SUB; xx++) {
+                                int p = rowOff + xx;
+                                float ir = in[p];
+                                float ig = in[plane + p];
+                                float ib = in[2 * plane + p];
+                                float dr = out[p] - ir;
+                                float dg = out[plane + p] - ig;
+                                float db = out[2 * plane + p] - ib;
+                                sumDr += dr;
+                                sumDg += dg;
+                                sumDb += db;
+                                sumInY += 0.299f * ir + 0.587f * ig + 0.114f * ib;
+                                sumMad += (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) * (1f / 3f);
+                            }
+                        }
+                        int gi = gy * GRID + gx;
+                        float mr = sumDr * invSub;
+                        float mg = sumDg * invSub;
+                        float mb = sumDb * invSub;
+                        float inY = sumInY * invSub;
+                        float mad = sumMad * invSub;
+                        float maxDc = Math.max(Math.abs(mr), Math.max(Math.abs(mg), Math.abs(mb)));
+                        dcR[gi] = mr;
+                        dcG[gi] = mg;
+                        dcB[gi] = mb;
+                        if (inY < 0.16f && (mad > 0.055f || maxDc > 0.015f)) {
+                            float aMad = (mad - 0.035f) / 0.035f;
+                            float aDc = (maxDc - 0.010f) / 0.012f;
+                            float t = Math.min(1f, Math.max(aMad, aDc));
+                            subAtten[gi] = Math.max(0f, 1f - t);
+                        } else {
+                            subAtten[gi] = 1f;
+                        }
+                    }
+                }
                 // Smoothstep feather on left/top overlap, plus right/bottom feather when neighbor is skipped
                 int left = x0 > 0 ? OVERLAP : 0;
                 int top = y0 > 0 ? OVERLAP : 0;
@@ -435,30 +496,81 @@ public final class NpuDenoiser {
                     if (bottom > 0 && y >= TILE - bottom) {
                         wy = Math.min(wy, smoothstep((TILE - y - 0.5f) / bottom));
                     }
+                    float fy = (y + 0.5f) * (1f / SUB) - 0.5f;
+                    if (fy < 0f) fy = 0f;
+                    else if (fy > GRID - 1) fy = GRID - 1;
+                    int gy0 = (int) fy;
+                    int gy1 = Math.min(GRID - 1, gy0 + 1);
+                    float ty = fy - gy0;
                     for (int x = 0; x < TILE; x++) {
                         float wx = 1f;
                         if (left > 0 && x < left) wx = Math.min(wx, smoothstep((x + 0.5f) / left));
                         if (right > 0 && x >= TILE - right) {
                             wx = Math.min(wx, smoothstep((TILE - x - 0.5f) / right));
                         }
+                        float fx = (x + 0.5f) * (1f / SUB) - 0.5f;
+                        if (fx < 0f) fx = 0f;
+                        else if (fx > GRID - 1) fx = GRID - 1;
+                        int gx0 = (int) fx;
+                        int gx1 = Math.min(GRID - 1, gx0 + 1);
+                        float tx = fx - gx0;
+                        int i00 = gy0 * GRID + gx0;
+                        int i10 = gy0 * GRID + gx1;
+                        int i01 = gy1 * GRID + gx0;
+                        int i11 = gy1 * GRID + gx1;
+                        float w00 = (1f - tx) * (1f - ty);
+                        float w10 = tx * (1f - ty);
+                        float w01 = (1f - tx) * ty;
+                        float w11 = tx * ty;
+                        float curDcR = w00 * dcR[i00] + w10 * dcR[i10] + w01 * dcR[i01] + w11 * dcR[i11];
+                        float curDcG = w00 * dcG[i00] + w10 * dcG[i10] + w01 * dcG[i01] + w11 * dcG[i11];
+                        float curDcB = w00 * dcB[i00] + w10 * dcB[i10] + w01 * dcB[i01] + w11 * dcB[i11];
+                        float curAtten = w00 * subAtten[i00] + w10 * subAtten[i10]
+                                + w01 * subAtten[i01] + w11 * subAtten[i11];
+
                         float fade = wx * wy;
                         int p = y * TILE + x;
                         float sr = (source[ch * x] & 0xFF) * (1f / 255);
                         float sg = (source[ch * x + 1] & 0xFF) * (1f / 255);
                         float sb = (source[ch * x + 2] & 0xFF) * (1f / 255);
-                        float cr = sr + tileStrength * (out[p] - sr);
-                        float cg = sg + tileStrength * (out[plane + p] - sg);
-                        float cb = sb + tileStrength * (out[2 * plane + p] - sb);
-                        // Protect sharp luma edges (text, hair, pores) while keeping full chroma denoise
+                        float orClean = out[p] - curDcR;
+                        if (orClean < 0f) orClean = 0f;
+                        else if (orClean > 1f) orClean = 1f;
+                        float ogClean = out[plane + p] - curDcG;
+                        if (ogClean < 0f) ogClean = 0f;
+                        else if (ogClean > 1f) ogClean = 1f;
+                        float obClean = out[2 * plane + p] - curDcB;
+                        if (obClean < 0f) obClean = 0f;
+                        else if (obClean > 1f) obClean = 1f;
+                        float effStrength = tileStrength * curAtten;
+                        float cr = sr + effStrength * (orClean - sr);
+                        float cg = sg + effStrength * (ogClean - sg);
+                        float cb = sb + effStrength * (obClean - sb);
+                        // Protect sharp luma edges and dark ribbed fabric from FP16 luma/chroma hallucinations
                         float sy = 0.299f * sr + 0.587f * sg + 0.114f * sb;
                         float cy = 0.299f * cr + 0.587f * cg + 0.114f * cb;
                         float dl = cy - sy;
-                        if (Math.abs(dl) > MAX_LUMA_DELTA) {
-                            float clampedDl = Math.copySign(MAX_LUMA_DELTA, dl);
+                        float maxLuma = Math.min(MAX_LUMA_DELTA, 0.16f * sy + 0.004f);
+                        if (Math.abs(dl) > maxLuma) {
+                            float clampedDl = Math.copySign(maxLuma, dl);
                             float corr = clampedDl - dl;
                             cr += corr;
                             cg += corr;
                             cb += corr;
+                            cy = sy + clampedDl;
+                        }
+                        float maxChroma = Math.min(0.028f, 0.18f * sy + 0.004f);
+                        float dcr = (cr - cy) - (sr - sy);
+                        float dcg = (cg - cy) - (sg - sy);
+                        float dcb = (cb - cy) - (sb - sy);
+                        if (Math.abs(dcr) > maxChroma) {
+                            cr = cy + (sr - sy) + Math.copySign(maxChroma, dcr);
+                        }
+                        if (Math.abs(dcg) > maxChroma) {
+                            cg = cy + (sg - sy) + Math.copySign(maxChroma, dcg);
+                        }
+                        if (Math.abs(dcb) > maxChroma) {
+                            cb = cy + (sb - sy) + Math.copySign(maxChroma, dcb);
                         }
                         float br = (row[ch * x] & 0xFF) * (1f / 255);
                         float bg = (row[ch * x + 1] & 0xFF) * (1f / 255);

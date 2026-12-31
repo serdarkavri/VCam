@@ -178,8 +178,9 @@ class NightCapturer(private val capturer: ImageCapturer) {
             val previewLens = preview?.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
             val sameLens = lens.physicalId == null || lens.physicalId == previewLens
             val vcamPlus = capturer.camConfig.vcamPlusEnabled
+            val rustRender = capturer.camConfig.rustRender
             // Vcam's own session hands the camera over at once too
-            val lowLatency = vcamPlus || open != null || capturer.camConfig.photonLowLatency
+            val lowLatency = vcamPlus || rustRender || open != null || capturer.camConfig.photonLowLatency
             val previewZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 preview?.get(CaptureResult.CONTROL_ZOOM_RATIO)
             } else {
@@ -236,7 +237,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
                 vcamPlus = vcamPlus,
                 samTone = vcamPlus && capturer.camConfig.samEngine,
                 photonLowHdr = capturer.camConfig.photonLowHdr,
-                rustRender = capturer.camConfig.rustRender,
+                rustRender = rustRender,
             )
         } catch (e: Throwable) {
             capturer.onCaptureError(
@@ -299,7 +300,7 @@ class NightCapturer(private val capturer: ImageCapturer) {
         }
         val swapMs = when {
             shot.session != null -> SESSION_SWAP_MS
-            shot.vcamPlus -> QUICK_CAMERA_SWAP_MS
+            shot.vcamPlus || shot.lowLatency -> QUICK_CAMERA_SWAP_MS
             else -> CAMERA_SWAP_MS
         }
         if (plan == null) return swapMs + BURST_FRAMES * SHORTEST_FRAME_NS / 1_000_000
